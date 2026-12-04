@@ -24,14 +24,11 @@ import { loadStudentRoster, RosterEntry } from '../lib/studentRoster';
 import { RosterNameHint } from './RosterNameHint';
 import { useIsMobile } from '../lib/useIsMobile';
 import { copyPlainTextToClipboard } from '../lib/clipboard';
+import { DuplicateResultList } from './DuplicateResultList';
+import { findDuplicateSentences, type DuplicateResult } from '../lib/sentenceSimilarity';
 
 interface Props {
   schoolLevel: SchoolLevel;
-}
-
-interface DuplicateResult {
-  sentence: string;
-  students: string[];
 }
 
 const OpinionGenerator: React.FC<Props> = ({ schoolLevel }) => {
@@ -499,28 +496,12 @@ const OpinionGenerator: React.FC<Props> = ({ schoolLevel }) => {
 
   // --- Duplicate Check ---
   const checkDuplicates = () => {
-    const sentenceMap = new Map<string, string[]>();
-    
-    opState.students.forEach(student => {
-      if (!student.generatedContent) return;
-      const sentences = student.generatedContent.split(/(?<=[.?!])\s+/).map(s => s.trim()).filter(s => s.length > 10);
-      const uniqueSentences = new Set(sentences);
-      
-      uniqueSentences.forEach(sentence => {
-        if (!sentenceMap.has(sentence)) {
-          sentenceMap.set(sentence, []);
-        }
-        sentenceMap.get(sentence)!.push(student.name);
-      });
-    });
-
-    const duplicates: DuplicateResult[] = [];
-    sentenceMap.forEach((names, sentence) => {
-      if (names.length > 1) {
-        duplicates.push({ sentence, students: names });
-      }
-    });
-
+    // 학생을 id로 구분해 동명이인이 한 사람으로 합쳐지지 않게 한다.
+    const duplicates: DuplicateResult[] = findDuplicateSentences(
+      opState.students
+        .filter(student => !!student.generatedContent)
+        .map(student => ({ key: student.id, label: student.name, text: student.generatedContent })),
+    );
     setDuplicateResults(duplicates);
     setShowDuplicateModal(true);
   };
@@ -1094,27 +1075,11 @@ const OpinionGenerator: React.FC<Props> = ({ schoolLevel }) => {
                                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-12 h-12 mx-auto mb-4 text-emerald-500">
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                                 </svg>
-                                <p className="text-lg font-bold text-[#44403C] dark:text-[#C4B8B0]">중복된 표현이 발견되지 않았습니다!</p>
+                                <p className="text-lg font-bold text-[#44403C] dark:text-[#C4B8B0]">같거나 비슷한 문장이 없습니다.</p>
                                 <p className="text-sm mt-1">모든 학생의 내용이 다양하게 작성되었습니다.</p>
                             </div>
                         ) : (
-                            <div className="space-y-4">
-                                <p className="text-sm text-[#78716C] dark:text-[#9C8F87] mb-4">
-                                    다음 문장들이 2명 이상의 학생에게서 발견되었습니다. 내용을 수정하여 다양성을 높여주세요.
-                                </p>
-                                {duplicateResults.map((result, idx) => (
-                                    <div key={idx} className="bg-amber-50 dark:bg-amber-900/20 p-4 rounded-xl border border-amber-100 dark:border-amber-800/30">
-                                        <p className="font-bold text-[#1C1917] dark:text-[#C4B8B0] mb-2">"{result.sentence}"</p>
-                                        <div className="flex flex-wrap gap-2">
-                                            {result.students.map(name => (
-                                                <span key={name} className="px-2 py-1 bg-white dark:bg-[#2E2822] text-xs rounded border border-amber-200 dark:border-amber-800 text-[#78716C] dark:text-[#C4B8B0]">
-                                                    {name}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
+                            <DuplicateResultList results={duplicateResults} />
                         )}
                     </div>
                     <div className="p-4 border-t border-[#EDE8E1] dark:border-[#2E2822] bg-[#FAF9F7] dark:bg-[#221E1B]/50 rounded-b-2xl flex justify-end">

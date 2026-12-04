@@ -35,14 +35,11 @@ import {
   type ReviewStatus,
 } from '../lib/workflowFeatures';
 import { AttachmentPrivacyNotice } from './AttachmentPrivacyNotice';
+import { DuplicateResultList } from './DuplicateResultList';
+import { findDuplicateSentences, type DuplicateResult } from '../lib/sentenceSimilarity';
 
 interface Props {
   schoolLevel: SchoolLevel;
-}
-
-interface DuplicateResult {
-  sentence: string;
-  students: string[];
 }
 
 const EMPTY_OBSERVATION_DETAILS: ObservationDetails = { process: '', attitude: '', skill: '', example: '' };
@@ -1165,34 +1162,12 @@ const SubjectGenerator: React.FC<Props> = ({ schoolLevel }) => {
 
   const checkDuplicates = () => {
     try {
-      const sentenceMap = new Map<string, string[]>();
-      
-      subjectState.activeStudents.forEach(student => {
-        if (!student.generatedContent) return;
-        
-        const sentences = student.generatedContent
-          .replace(/([.?!])\s+/g, "$1|")
-          .split("|")
-          .map(s => s.trim())
-          .filter(s => s.length > 10);
-
-        const uniqueSentences = new Set(sentences);
-        
-        uniqueSentences.forEach(sentence => {
-          if (!sentenceMap.has(sentence)) {
-            sentenceMap.set(sentence, []);
-          }
-          sentenceMap.get(sentence)!.push(student.name);
-        });
-      });
-
-      const duplicates: DuplicateResult[] = [];
-      sentenceMap.forEach((names, sentence) => {
-        if (names.length > 1) {
-          duplicates.push({ sentence, students: names });
-        }
-      });
-
+      // 학생을 id로 구분해 동명이인이 한 사람으로 합쳐지지 않게 한다.
+      const duplicates: DuplicateResult[] = findDuplicateSentences(
+        subjectState.activeStudents
+          .filter(student => !!student.generatedContent)
+          .map(student => ({ key: student.id, label: student.name, text: student.generatedContent })),
+      );
       setDuplicateResults(duplicates);
       setShowDuplicateModal(true);
     } catch (error) {
@@ -2316,7 +2291,7 @@ const SubjectGenerator: React.FC<Props> = ({ schoolLevel }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
             <div className="bg-white dark:bg-[#221E1B] rounded-2xl shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
                 <div className="p-4 border-b border-[#EDE8E1] dark:border-[#2E2822] flex justify-between items-center">
-                    <h3 className="text-lg font-bold text-[#1C1917] dark:text-[#F0EBE6]">중복 문장 검사 결과</h3>
+                    <h3 className="text-lg font-bold text-[#1C1917] dark:text-[#F0EBE6]">중복·유사 문장 검사 결과</h3>
                     <button onClick={() => setShowDuplicateModal(false)} className="text-[#A8A29E] hover:text-[#78716C]">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -2326,27 +2301,11 @@ const SubjectGenerator: React.FC<Props> = ({ schoolLevel }) => {
                 <div className="p-4 overflow-y-auto flex-1">
                     {duplicateResults.length === 0 ? (
                         <div className="text-center py-8 text-[#78716C] dark:text-[#9C8F87]">
-                            <p className="text-lg">✅ 발견된 중복 문장이 없습니다.</p>
+                            <p className="text-lg">✅ 같거나 비슷한 문장이 없습니다.</p>
                             <p className="text-sm">모든 학생의 세특 내용이 고유하게 작성되었습니다.</p>
                         </div>
                     ) : (
-                        <div className="space-y-4">
-                            <div className="bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 p-3 rounded-lg text-sm mb-4">
-                                ⚠️ 총 {duplicateResults.length}개의 중복 문장이 발견되었습니다. 내용을 수정해주세요.
-                            </div>
-                            {duplicateResults.map((result, idx) => (
-                                <div key={idx} className="bg-[#FAF9F7] dark:bg-[#2E2822]/50 p-4 rounded-xl border border-[#E7E5E4] dark:border-[#2E2822]">
-                                    <p className="text-[#1C1917] dark:text-[#F0EBE6] font-medium mb-2 text-sm">"{result.sentence}"</p>
-                                    <div className="flex flex-wrap gap-2 mt-2">
-                                        {result.students.map((studentName, i) => (
-                                            <span key={i} className="px-2 py-1 bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-xs rounded-md font-bold">
-                                                {studentName}
-                                            </span>
-                                        ))}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        <DuplicateResultList results={duplicateResults} />
                     )}
                 </div>
                 <div className="p-4 border-t border-[#EDE8E1] dark:border-[#2E2822] flex justify-end">
