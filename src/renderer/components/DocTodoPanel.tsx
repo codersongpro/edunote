@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, CheckSquare, ListTodo, Plus, Square, Trash2 } from 'lucide-react';
+import { CalendarDays, CalendarPlus, CheckSquare, ListTodo, Plus, Square, Trash2 } from 'lucide-react';
+import { buildTodoCalendar } from '../lib/calendarExport';
+import { notifyToast } from '../lib/toast';
 
 // 공문에서 추출하거나 직접 입력한 할 일.
 // 데이터는 앱 데이터 폴더의 doc-todos.json에 저장한다 (백업에 자동 포함).
@@ -165,6 +167,19 @@ const DocTodoPanel: React.FC = () => {
 
   const remaining = todos.filter(t => !t.done).length;
 
+  // 마감일이 있는 미완료 할 일을 한 파일로 저장한다. 할 일마다 UID가 고정이라 다시 가져와도 겹치지 않는다.
+  const exportableCount = todos.filter(t => !t.done && /^\d{4}-\d{2}-\d{2}$/.test(t.deadline)).length;
+  const handleExportCalendar = async (items: DocTodo[], fileLabel: string) => {
+    const { ics, count } = buildTodoCalendar(items);
+    if (!ics) {
+      notifyToast({ type: 'info', title: '캘린더로 보낼 할 일이 없습니다.', description: '마감일이 있고 끝나지 않은 할 일만 내보냅니다.' });
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const saved = await window.electronAPI.saveFile(ics, `${fileLabel.replace(/[\\/:*?"<>|]/g, '_')}_${today}.ics`, 'ics');
+    if (saved) notifyToast({ type: 'success', title: `할 일 ${count}건을 일정 파일로 저장했습니다.` });
+  };
+
   return (
     <div className="h-full overflow-y-auto bg-[#FAF9F7] dark:bg-[#171210] p-6">
       <div className="max-w-3xl mx-auto space-y-4">
@@ -172,13 +187,22 @@ const DocTodoPanel: React.FC = () => {
           <div className="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center">
             <ListTodo className="w-5 h-5 text-emerald-600 dark:text-emerald-300" />
           </div>
-          <div>
+          <div className="flex-1 min-w-0">
             <h2 className="text-lg font-bold text-[#1C1917] dark:text-[#F0EBE6]">공문 할일</h2>
             <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">
               공문요약·업무추출에서 저장한 할 일과 직접 추가한 할 일을 마감일 순으로 관리합니다.
               {remaining > 0 && ` 남은 할 일 ${remaining}건`}
             </p>
           </div>
+          <button
+            onClick={() => handleExportCalendar(todos, '공문할일')}
+            disabled={exportableCount === 0}
+            className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#EDE8E1] dark:border-[#2E2822] bg-white dark:bg-[#221E1B] text-xs font-semibold text-[#44403C] dark:text-[#C4B8B0] hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420] disabled:opacity-40"
+            title="마감일이 있는 미완료 할 일을 .ics 일정 파일로 저장합니다. 마감 전날 오전 9시 알림이 함께 들어갑니다(Google 캘린더는 가져올 때 자체 기본 알림을 씁니다)."
+          >
+            <CalendarPlus className="w-4 h-4" />
+            캘린더로 내보내기{exportableCount > 0 ? ` (${exportableCount})` : ''}
+          </button>
         </div>
 
         <div className="bg-white dark:bg-[#221E1B] rounded-xl border border-[#EDE8E1] dark:border-[#2E2822] p-4 flex flex-wrap items-center gap-2">
@@ -253,6 +277,16 @@ const DocTodoPanel: React.FC = () => {
                     >제출 서류 {(todo.submissions ?? []).filter(item => item.submitted).length}/{(todo.submissions ?? []).length}</button>
                   </div>
                   </div>
+                  {!todo.done && todo.deadline && (
+                    <button
+                      onClick={() => handleExportCalendar([todo], todo.title)}
+                      className="p-1.5 text-[#A8A29E] dark:text-[#6B5E57] hover:text-emerald-600 dark:hover:text-emerald-400 shrink-0"
+                      title="이 할 일만 .ics 일정 파일로 저장"
+                      aria-label={`${todo.title} 일정 파일로 저장`}
+                    >
+                      <CalendarPlus className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     onClick={() => handleDelete(todo.id)}
                     className="p-1.5 text-[#A8A29E] dark:text-[#6B5E57] hover:text-red-600 dark:hover:text-red-400 shrink-0"

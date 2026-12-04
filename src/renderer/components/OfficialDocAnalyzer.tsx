@@ -11,6 +11,7 @@ import { loadDocTodos, saveDocTodos, DocTodo } from './DocTodoPanel';
 import { useTour } from '../TourContext';
 import { useIsMobile } from '../lib/useIsMobile';
 import { copyPlainTextToClipboard } from '../lib/clipboard';
+import { buildIcsCalendar, hashText } from '../lib/calendarExport';
 
 const OfficialDocAnalyzer: React.FC = () => {
   const isMobile = useIsMobile();
@@ -177,21 +178,17 @@ const OfficialDocAnalyzer: React.FC = () => {
   const handleSaveIcs = async () => {
     if (!result) return;
     const date = getCalendarDate() || new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const safeTitle = getCalendarTitle().replace(/[\\/:*?"<>|]/g, '_');
-    const escapeIcs = (value: string) => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
-    const ics = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//EduNote//Official Document Task//KO',
-      'BEGIN:VEVENT',
-      `UID:${Date.now()}@edunote.local`,
-      `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')}`,
-      `DTSTART;VALUE=DATE:${date}`,
-      `SUMMARY:${escapeIcs(getCalendarTitle())}`,
-      `DESCRIPTION:${escapeIcs(result)}`,
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ].join('\r\n');
+    const title = getCalendarTitle();
+    const safeTitle = title.replace(/[\\/:*?"<>|]/g, '_');
+    // 같은 공문·마감일이면 UID가 같아, 다시 저장해 가져와도 일정이 겹치지 않는다.
+    const ics = buildIcsCalendar(
+      [{ uid: `official-${date}-${hashText(title)}`, date, title, description: result }],
+      { prodId: '-//EduNote//Official Document Task//KO' },
+    );
+    if (!ics) {
+      notifyToast({ type: 'error', title: '마감일 형식이 올바르지 않아 일정 파일을 만들지 못했습니다.' });
+      return;
+    }
     await window.electronAPI.saveFile(ics, `${safeTitle}.ics`, 'ics');
   };
 
