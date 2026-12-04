@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { notifyToast } from '../lib/toast';
+import { describeRosterSyncPlan, planRosterSync } from '../lib/rosterSync';
 import { HelpCircle, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useTour } from '../TourContext';
 import { SchoolLevel, AssessmentTask, LengthOption, LengthUnit, StudentSubjectData, ObservationDetails, AppMode } from '../types';
@@ -335,28 +336,24 @@ const SubjectGenerator: React.FC<Props> = ({ schoolLevel }) => {
   };
 
   const syncStudentsWithCommon = () => {
-    if (!window.confirm("공통 학생 명단에 입력된 이름으로 현재 과목의 학생 이름을 업데이트하시겠습니까?\n(기존에 작성한 세특 내용과 평가 데이터는 유지됩니다.)")) {
+    // 순서(index)가 아니라 이름으로 기존 기록을 연결한다. 이름이 바뀐 것으로 추정되는 학생·추가·제외는
+    // 반영 전에 보여 주고 확인을 받는다(lib/rosterSync.ts).
+    const plan = planRosterSync(
+      subjectState.activeStudents,
+      subjectState.commonStudents,
+      commonStudent => ({ id: commonStudent.id, name: commonStudent.name, additionalContext: '', observationDetails: { process: '', attitude: '', skill: '', example: '' }, evaluations: [], selected: false }),
+      student => !!(student.generatedContent?.trim() || student.additionalContext?.trim() || student.evaluations?.length
+        || Object.values(student.observationDetails ?? {}).some(value => String(value ?? '').trim())),
+    );
+    const summary = describeRosterSyncPlan(plan, '현재 과목');
+    if (summary === null) {
+      notifyToast({ type: 'info', title: '공통 명단과 이미 같습니다.' });
       return;
     }
+    if (!window.confirm(summary)) return;
     regenerationRequestsRef.current.invalidateScope(subjectState.currentSubject);
     setGeneratingIds(prev => new Set([...prev].filter(id => !id.startsWith(`${subjectState.currentSubject}\0`))));
-
-    const updatedActiveStudents = subjectState.commonStudents.map((commonStudent, index) => {
-      const existingStudent = subjectState.activeStudents[index];
-      if (existingStudent) {
-        return { ...existingStudent, name: commonStudent.name }; 
-      }
-      return {
-        id: commonStudent.id,
-        name: commonStudent.name,
-        additionalContext: '',
-        observationDetails: { process: '', attitude: '', skill: '', example: '' },
-        evaluations: [],
-        selected: false
-      };
-    });
-
-    updateSubjectState({ activeStudents: updatedActiveStudents });
+    updateSubjectState({ activeStudents: plan.students });
   };
 
   const getCompletenessScore = (student: StudentSubjectData): number => {

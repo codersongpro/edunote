@@ -1,6 +1,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { notifyToast } from '../lib/toast';
+import { describeRosterSyncPlan, planRosterSync } from '../lib/rosterSync';
 import { HelpCircle, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useTour } from '../TourContext';
 import { SchoolLevel, LengthOption, LengthUnit, StudentCreativeActivityData, Student, AppMode } from '../types';
@@ -247,27 +248,23 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
   };
 
   const syncStudentsWithCommon = () => {
-    if (!window.confirm("공통 학생 명단에 입력된 이름으로 현재 활동의 학생 이름을 업데이트하시겠습니까?\n(기존에 작성한 개별 기록은 유지됩니다.)")) {
+    // 순서(index)가 아니라 이름으로 기존 기록을 연결한다. 이름이 바뀐 것으로 추정되는 학생·추가·제외는
+    // 반영 전에 보여 주고 확인을 받는다(lib/rosterSync.ts).
+    const plan = planRosterSync(
+      creativeState.activeStudents,
+      creativeState.commonStudents,
+      commonStudent => ({ id: commonStudent.id, name: commonStudent.name, selectedTags: [], additionalContext: '', selected: false }),
+      student => !!(student.generatedContent?.trim() || student.additionalContext?.trim() || student.selectedTags.length),
+    );
+    const summary = describeRosterSyncPlan(plan, '현재 활동');
+    if (summary === null) {
+      notifyToast({ type: 'info', title: '공통 명단과 이미 같습니다.' });
       return;
     }
+    if (!window.confirm(summary)) return;
     regenerationRequestsRef.current.invalidateScope(creativeState.currentActivityName);
     setGeneratingIds(prev => new Set([...prev].filter(id => !id.startsWith(`${creativeState.currentActivityName}\0`))));
-
-    const updatedActiveStudents = creativeState.commonStudents.map((commonStudent, index) => {
-      const existingStudent = creativeState.activeStudents[index];
-      if (existingStudent) {
-        return { ...existingStudent, name: commonStudent.name }; 
-      }
-      return {
-        id: commonStudent.id,
-        name: commonStudent.name,
-        selectedTags: [],
-        additionalContext: '',
-        selected: false
-      };
-    });
-
-    updateCreativeState({ activeStudents: updatedActiveStudents });
+    updateCreativeState({ activeStudents: plan.students });
   };
 
   const getCompletenessScore = (student: StudentCreativeActivityData): number => {
