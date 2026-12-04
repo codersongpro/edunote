@@ -28,7 +28,12 @@ export class FakeWebContents extends Emitter {
   windowOpenHandler: ((details: { url: string }) => unknown) | null = null;
   sent: Array<[string, unknown]> = [];
   reloads = 0;
+  session = {
+    setPermissionRequestHandler: vi.fn(),
+    setPermissionCheckHandler: vi.fn(),
+  };
   constructor(public owner: FakeBrowserWindow) { super(); }
+  getTitle() { return this.owner.title; }
   send(channel: string, payload: unknown) { this.sent.push([channel, payload]); }
   reload() { this.reloads += 1; }
   setWindowOpenHandler(handler: (details: { url: string }) => unknown) { this.windowOpenHandler = handler; }
@@ -68,6 +73,7 @@ export class FakeBrowserWindow extends Emitter {
 }
 
 const handlers = new Map<string, Listener>();
+export const partitions = new Map<string, { beforeRequest: null | Listener; webRequest: { onBeforeRequest: (listener: Listener) => void } }>();
 const appEmitter = new Emitter();
 
 export const electronModule = {
@@ -84,7 +90,15 @@ export const electronModule = {
   safeStorage: { isEncryptionAvailable: () => false, encryptString: vi.fn(), decryptString: vi.fn() },
   clipboard: { writeImage: vi.fn() },
   nativeImage: { createFromDataURL: vi.fn(), createFromPath: vi.fn() },
-  session: { fromPartition: vi.fn() },
+  session: {
+    fromPartition: vi.fn((name: string) => {
+      if (!partitions.has(name)) {
+        const fake = { beforeRequest: null as null | Listener, webRequest: { onBeforeRequest: (listener: Listener) => { fake.beforeRequest = listener; } } };
+        partitions.set(name, fake);
+      }
+      return partitions.get(name);
+    }),
+  },
 };
 
 const storeData = new Map<string, unknown>();
@@ -104,6 +118,7 @@ export function resetHarness() {
   FakeBrowserWindow.all = [];
   storeData.clear();
   vi.mocked(electronModule.shell.openExternal).mockClear();
+  vi.mocked(electronModule.dialog.showErrorBox).mockClear();
 }
 
 // 신뢰한 앱 화면에서 보낸 것처럼 IPC를 호출한다.

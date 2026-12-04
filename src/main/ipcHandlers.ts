@@ -1,4 +1,4 @@
-import { ipcMain as electronIpcMain, dialog, shell, app, BrowserWindow, net, safeStorage, clipboard, nativeImage, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain as electronIpcMain, dialog, shell, app, BrowserWindow, net, safeStorage, clipboard, nativeImage, session, type IpcMainInvokeEvent } from 'electron';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -10,6 +10,7 @@ import { store } from './store';
 import { sanitizeConfigEntry, MAX_STRING_VALUE_CHARS } from './configValidation';
 import { ALLOWED_CONFIG_KEYS } from './configRules';
 import { assertSafeUrl } from './netGuard';
+import { CAPTURE_PARTITION, markCaptureContents } from './captureWindow';
 import { ApiTier, generateContent, generateContentMultipart, generateContentMultipartStream, testApiKey, generateSlideImage, resetModelCache, getModelDiagnostics, type ModelFallbackInfo } from './GeminiService';
 import { selectActiveApiKey } from './apiKeySelection';
 import { generateHwpx } from './HwpxGenerator';
@@ -834,15 +835,37 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     }
   });
 
+  // 캡처 세션의 모든 요청(하위 이미지·스크립트·fetch 포함)에 데스크톱 주소 정책(assertSafeUrl)을 적용한다.
+  // 최초 주소와 리다이렉트만 검사하면 페이지 안의 요청은 루프백 등으로 그대로 나갔다.
+  // 데스크톱 정책은 학교 인트라넷을 위해 사설 IP를 허용하고 DNS 재바인딩은 다루지 않으므로,
+  // 이 검사로 막는 것은 루프백·링크로컬(·0.0.0.0) 주소다. 공개 서버용(api/_guard.ts) 정책과는 다르다.
+  let captureGuardInstalled = false;
+  const ensureCaptureSessionGuard = () => {
+    if (captureGuardInstalled) return;
+    captureGuardInstalled = true;
+    session.fromPartition(CAPTURE_PARTITION).webRequest.onBeforeRequest((details, callback) => {
+      if (/^(data|blob):/i.test(details.url)) return callback({});
+      try {
+        assertSafeUrl(details.url);
+        callback({});
+      } catch {
+        callback({ cancel: true });
+      }
+    });
+  };
+
   // Screenshot a webpage → base64 PNG (for sites with no og:image)
   ipcMain.handle('resource:screenshot', async (_e, rawUrl: string) => {
     let win: BrowserWindow | null = null;
     try {
       assertSafeUrl(rawUrl);
+      ensureCaptureSessionGuard();
       win = new BrowserWindow({
         width: 1280, height: 800, show: false,
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: CAPTURE_PARTITION },
       });
+      // 전역 정책(webContentsPolicy)이 이 창의 이동·새 창·크래시를 외부 실행이나 오류창 없이 처리하도록 표시한다.
+      markCaptureContents(win.webContents);
       // win.loadURL은 net.fetch처럼 리다이렉트를 그대로 따라간다. 최초 URL만 검사하고 끝내면
       // 공인 도메인이 사설 IP·루프백으로 302를 보내는 SSRF를 막지 못하므로, 각 리다이렉트 홉도 검사한다.
       win.webContents.on('will-redirect', (event, redirectUrl) => {
