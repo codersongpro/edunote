@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getJsonDataPath: (name: string) => ipcRenderer.invoke('data:get-file-path', name),
   exportBackup: (localStorageDump?: Record<string, string>) => ipcRenderer.invoke('data:export-backup', localStorageDump),
   inspectBackup: () => ipcRenderer.invoke('data:inspect-backup'),
-  restoreBackup: (inspectionId: string) => ipcRenderer.invoke('data:restore-backup', inspectionId),
+  restoreBackup: (inspectionId: string, mode: 'replace' | 'merge' = 'replace') => ipcRenderer.invoke('data:restore-backup', inspectionId, mode),
   commitBackupRestore: (restoreId: string) => ipcRenderer.invoke('data:commit-backup-restore', restoreId),
   rollbackBackupRestore: (restoreId: string) => ipcRenderer.invoke('data:rollback-backup-restore', restoreId),
   autoBackup: (localStorageDump?: Record<string, string>) => ipcRenderer.invoke('data:auto-backup', localStorageDump),

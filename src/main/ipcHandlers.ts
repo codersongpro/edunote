@@ -27,12 +27,14 @@ import { atomicWriteJsonSync } from './atomicFile';
 import {
   MAX_BACKUP_BYTES,
   applyBackupTransaction,
+  isBackupRestoreMode,
   parseBackup,
   writeValidatedBackup,
   type BackupSettingsStore,
   type ParsedBackup,
 } from './backup';
 import { BoundedDownloadBuffer } from './downloadLimit';
+import { CONFIG_DEFAULTS } from './configDefaults';
 
 const MAX_URL_METADATA_BYTES = 1 * 1024 * 1024;
 const MAX_YOUTUBE_METADATA_BYTES = 2 * 1024 * 1024;
@@ -703,9 +705,10 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     };
   });
 
-  ipcMain.handle('data:restore-backup', (_e, inspectionId: unknown) => {
+  ipcMain.handle('data:restore-backup', (_e, inspectionId: unknown, mode: unknown = 'replace') => {
     cleanupExpiredBackupOperations();
     if (typeof inspectionId !== 'string') throw new Error('백업 검사 정보가 올바르지 않습니다.');
+    if (!isBackupRestoreMode(mode)) throw new Error('백업 복원 방식이 올바르지 않습니다.');
     const inspection = pendingBackupInspections.get(inspectionId);
     pendingBackupInspections.delete(inspectionId);
     if (!inspection || inspection.expiresAt <= Date.now()) {
@@ -720,7 +723,9 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
         if (!ALLOWED_CONFIG_KEYS.includes(key) || key === 'appDataDir' || key === 'saveDir') return undefined;
         return sanitizeConfigEntry(key, value);
       },
-    });
+      restorableSettingKeys: ALLOWED_CONFIG_KEYS,
+      defaultSetting: key => (CONFIG_DEFAULTS as Record<string, unknown>)[key],
+    }, mode);
     const restoreId = randomUUID();
     pendingBackupRestores.set(restoreId, {
       rollback,
@@ -731,6 +736,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
       restoreId,
       filePath: inspection.filePath,
       localStorage: inspection.backup.localStorage,
+      localStorageIncluded: inspection.backup.localStorageIncluded,
     };
   });
 

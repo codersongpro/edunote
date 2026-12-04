@@ -47,6 +47,8 @@ export interface BackupRestoreResult {
   restoreId: string;
   filePath: string;
   localStorage: Record<string, string>;
+  // 백업 파일에 브라우저 저장 영역이 있었는지(없으면 현재 항목을 그대로 둔다).
+  localStorageIncluded: boolean;
 }
 
 export interface ElectronAPI {
@@ -93,7 +95,8 @@ export interface ElectronAPI {
   getJsonDataPath(name: string): Promise<string>;
   exportBackup(localStorageDump?: Record<string, string>): Promise<string | null>;
   inspectBackup(): Promise<BackupInspection | null>;
-  restoreBackup(inspectionId: string): Promise<BackupRestoreResult>;
+  /** mode: replace(전체 교체, 기본) — 백업에 없는 자료는 지운다 / merge(병합) — 백업에 있는 항목만 덮어쓴다. */
+  restoreBackup(inspectionId: string, mode?: 'replace' | 'merge'): Promise<BackupRestoreResult>;
   commitBackupRestore(restoreId: string): Promise<void>;
   rollbackBackupRestore(restoreId: string): Promise<void>;
   autoBackup(localStorageDump?: Record<string, string>): Promise<string | null>;

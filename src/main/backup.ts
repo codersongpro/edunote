@@ -8,9 +8,17 @@ export {
   MAX_BACKUP_JSON_BYTES,
   parseBackup,
   serializeValidatedBackup,
+  isBackupRestoreMode,
+  type BackupRestoreMode,
   type ParsedBackup,
 } from './backupFormat';
-import { serializeValidatedBackup, type ParsedBackup } from './backupFormat';
+import {
+  dataFilesToRemoveOnReplace,
+  serializeValidatedBackup,
+  settingKeysToResetOnReplace,
+  type BackupRestoreMode,
+  type ParsedBackup,
+} from './backupFormat';
 
 export interface BackupSettingsStore {
   has(key: string): boolean;
@@ -24,6 +32,10 @@ export interface BackupRestoreOptions {
   settings: BackupSettingsStore;
   sanitizeSetting: (key: string, value: unknown) => unknown | undefined;
   writeJson?: (filePath: string, value: unknown) => void;
+  /** 전체 교체에서 되돌릴 수 있는 설정 키 목록(렌더러가 쓰는 설정 허용 목록). */
+  restorableSettingKeys?: readonly string[];
+  /** 전체 교체에서 설정을 되돌릴 기본값. 기본값이 없으면 키를 지운다. */
+  defaultSetting?: (key: string) => unknown;
 }
 
 export function writeValidatedBackup(
@@ -42,18 +54,35 @@ export function writeValidatedBackup(
 export function applyBackupTransaction(
   backup: ParsedBackup,
   options: BackupRestoreOptions,
+  mode: BackupRestoreMode = 'merge',
 ): () => void {
   fs.mkdirSync(options.dataDir, { recursive: true });
+
+  // 전체 교체: 백업에 없는 데이터 파일은 지우고, 백업에 없는 설정은 기본값으로 되돌린다.
+  // 백업을 만들 때와 같은 범위(데이터 폴더 바로 아래의 이름.json)만 다룬다(backups 폴더 등은 그대로).
+  const currentFileNames = mode === 'replace'
+    ? fs.readdirSync(options.dataDir)
+      .filter(fileName => fileName.endsWith('.json') && fs.statSync(path.join(options.dataDir, fileName)).isFile())
+      .map(fileName => fileName.replace(/\.json$/, ''))
+    : [];
+  const filesToRemove = dataFilesToRemoveOnReplace(currentFileNames, backup);
+  const settingsToReset = mode === 'replace'
+    ? settingKeysToResetOnReplace(
+      (options.restorableSettingKeys ?? []).filter(key => options.settings.has(key)),
+      backup,
+      options.restorableSettingKeys ?? [],
+    )
+    : [];
 
   const settingChanges = Object.entries(backup.settings)
     .map(([key, value]) => ({ key, value: options.sanitizeSetting(key, value) }))
     .filter((entry): entry is { key: string; value: unknown } => entry.value !== undefined);
-  const settingSnapshots = settingChanges.map(({ key }) => ({
+  const settingSnapshots = [...settingChanges.map(({ key }) => key), ...settingsToReset].map(key => ({
     key,
     existed: options.settings.has(key),
     value: options.settings.get(key),
   }));
-  const fileSnapshots = Object.keys(backup.dataFiles).map(name => {
+  const fileSnapshots = [...Object.keys(backup.dataFiles), ...filesToRemove].map(name => {
     const filePath = path.join(options.dataDir, `${name}.json`);
     return {
       filePath,
@@ -95,7 +124,13 @@ export function applyBackupTransaction(
     for (const [name, value] of Object.entries(backup.dataFiles)) {
       writeJson(path.join(options.dataDir, `${name}.json`), value);
     }
+    for (const name of filesToRemove) fs.unlinkSync(path.join(options.dataDir, `${name}.json`));
     for (const { key, value } of settingChanges) options.settings.set(key, value);
+    for (const key of settingsToReset) {
+      const fallback = options.defaultSetting?.(key);
+      if (fallback === undefined) options.settings.delete(key);
+      else options.settings.set(key, fallback);
+    }
   } catch (error) {
     try {
       rollback();

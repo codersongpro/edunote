@@ -210,3 +210,79 @@ describe('판(edition) 표시가 있는 백업 호환', () => {
     }
   });
 });
+
+describe('백업 복원 방식(전체 교체·병합)', () => {
+  const RESTORABLE = ['teacherName', 'cautionTerms', 'apiTier', 'saveDir', 'darkMode'];
+  const DEFAULTS: Record<string, unknown> = { cautionTerms: '기본 주의어', darkMode: false };
+
+  function setup() {
+    const dataDir = makeTempDir();
+    const values = new Map<string, unknown>([
+      ['teacherName', '현재 이름'],
+      ['cautionTerms', '현재 주의어'],
+      ['apiTier', 'paid'],
+      ['saveDir', '/home/teacher/docs'],
+      ['darkMode', true],
+    ]);
+    const settings: BackupSettingsStore = {
+      has: key => values.has(key),
+      get: key => values.get(key),
+      set: (key, value) => { values.set(key, value); },
+      delete: key => { values.delete(key); },
+    };
+    atomicWriteJsonSync(path.join(dataDir, 'student-memos.json'), [{ content: '이전 학생 메모' }]);
+    atomicWriteJsonSync(path.join(dataDir, 'memo.json'), { text: '현재 메모' });
+    fs.mkdirSync(path.join(dataDir, 'backups'));
+    fs.writeFileSync(path.join(dataDir, 'backups', 'auto.json'), '{}');
+    const options = {
+      dataDir,
+      settings,
+      sanitizeSetting: (_key: string, value: unknown) => value,
+      restorableSettingKeys: RESTORABLE,
+      defaultSetting: (key: string) => DEFAULTS[key],
+    };
+    return { dataDir, values, options };
+  }
+
+  const parsed = () => parseBackup(backup({ settings: { teacherName: '백업 이름' }, dataFiles: { memo: { text: '백업 메모' } } }));
+  const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf-8'));
+
+  it('전체 교체는 백업에 없는 데이터 파일을 지우고 설정을 기본값으로 되돌린다', () => {
+    const { dataDir, values, options } = setup();
+    applyBackupTransaction(parsed(), options, 'replace');
+    expect(fs.existsSync(path.join(dataDir, 'student-memos.json'))).toBe(false);
+    expect(readJson(path.join(dataDir, 'memo.json'))).toEqual({ text: '백업 메모' });
+    expect(values.get('teacherName')).toBe('백업 이름');
+    expect(values.get('cautionTerms')).toBe('기본 주의어');
+    expect(values.get('darkMode')).toBe(false);
+    // 이 기기의 키 상태와 저장 경로, 백업 폴더는 그대로 둔다.
+    expect(values.get('apiTier')).toBe('paid');
+    expect(values.get('saveDir')).toBe('/home/teacher/docs');
+    expect(fs.existsSync(path.join(dataDir, 'backups', 'auto.json'))).toBe(true);
+  });
+
+  it('전체 교체를 되돌리면 지운 파일과 설정이 돌아온다', () => {
+    const { dataDir, values, options } = setup();
+    const rollback = applyBackupTransaction(parsed(), options, 'replace');
+    rollback();
+    expect(readJson(path.join(dataDir, 'student-memos.json'))).toEqual([{ content: '이전 학생 메모' }]);
+    expect(readJson(path.join(dataDir, 'memo.json'))).toEqual({ text: '현재 메모' });
+    expect(values.get('cautionTerms')).toBe('현재 주의어');
+    expect(values.get('teacherName')).toBe('현재 이름');
+  });
+
+  it('병합(기본값)은 백업에 없는 현재 자료와 설정을 남긴다', () => {
+    const { dataDir, values, options } = setup();
+    applyBackupTransaction(parsed(), options);
+    expect(readJson(path.join(dataDir, 'student-memos.json'))).toEqual([{ content: '이전 학생 메모' }]);
+    expect(values.get('cautionTerms')).toBe('현재 주의어');
+    expect(values.get('teacherName')).toBe('백업 이름');
+  });
+
+  it('브라우저 저장 영역이 있는지 없는지 구분한다', () => {
+    expect(parseBackup(backup({ localStorage: {} })).localStorageIncluded).toBe(true);
+    const old = parseBackup(backup({ localStorage: undefined }));
+    expect(old.localStorageIncluded).toBe(false);
+    expect(old.warnings.join(' ')).toContain('브라우저 저장 항목이 없어');
+  });
+});

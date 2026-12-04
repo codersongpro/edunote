@@ -27,7 +27,16 @@ import { selectActiveApiKey } from '../main/apiKeySelection';
 import { buildHwpxBytes } from '../main/hwpxDocument';
 import { ALLOWED_CONFIG_KEYS, MAX_STRING_VALUE_CHARS, sanitizeConfigEntryWith } from '../main/configRules';
 import { CONFIG_DEFAULTS } from '../main/configDefaults';
-import { MAX_BACKUP_BYTES, parseBackup, serializeValidatedBackup, type ParsedBackup } from '../main/backupFormat';
+import {
+  MAX_BACKUP_BYTES,
+  dataFilesToRemoveOnReplace,
+  isBackupRestoreMode,
+  parseBackup,
+  serializeValidatedBackup,
+  settingKeysToResetOnReplace,
+  type BackupRestoreMode,
+  type ParsedBackup,
+} from '../main/backupFormat';
 import { isSecretKey, stripSecrets, type SecretKey } from '../main/secretStore';
 import { isPngDataUrl } from '../main/clipboardImage';
 import { buildNaverShoppingSearchUrl } from '../main/priceSearch';
@@ -173,12 +182,20 @@ async function buildBackupPayload(localStorageDump?: Record<string, string>) {
   };
 }
 
-async function applyBackup(backup: ParsedBackup): Promise<() => Promise<void>> {
+async function applyBackup(backup: ParsedBackup, mode: BackupRestoreMode): Promise<() => Promise<void>> {
   const settingChanges = Object.entries(backup.settings)
     .map(([key, value]) => ({ key, value: sanitizeWebConfig(key, value) }))
     .filter((e): e is { key: string; value: unknown } => e.value !== undefined);
-  const settingSnapshots = await Promise.all(settingChanges.map(async ({ key }) => ({ key, value: await kvGet('config', key) })));
-  const fileSnapshots = await Promise.all(Object.keys(backup.dataFiles).map(async name => ({ name, value: await kvGet('data', name) })));
+  // 전체 교체: 백업에 없는 데이터는 지우고, 백업에 없는 설정은 지워 기본값(CONFIG_DEFAULTS)으로 되돌린다.
+  // 시크릿은 'secret' 공간에 따로 있어 건드리지 않는다.
+  const filesToRemove = mode === 'replace' ? dataFilesToRemoveOnReplace(Object.keys(await kvEntries('data')), backup) : [];
+  const settingsToReset = mode === 'replace'
+    ? settingKeysToResetOnReplace(Object.keys(await kvEntries('config')), backup, ALLOWED_CONFIG_KEYS.filter(key => !PATH_CONFIG_KEYS.has(key)))
+    : [];
+  const settingSnapshots = await Promise.all([...settingChanges.map(({ key }) => key), ...settingsToReset]
+    .map(async key => ({ key, value: await kvGet('config', key) })));
+  const fileSnapshots = await Promise.all([...Object.keys(backup.dataFiles), ...filesToRemove]
+    .map(async name => ({ name, value: await kvGet('data', name) })));
 
   const rollback = async () => {
     for (const s of settingSnapshots) {
@@ -193,7 +210,9 @@ async function applyBackup(backup: ParsedBackup): Promise<() => Promise<void>> {
 
   try {
     for (const [name, value] of Object.entries(backup.dataFiles)) await kvSet('data', name, value);
+    for (const name of filesToRemove) await kvDelete('data', name);
     for (const { key, value } of settingChanges) await kvSet('config', key, value);
+    for (const key of settingsToReset) await kvDelete('config', key);
   } catch (error) {
     await rollback().catch(() => {});
     throw error;
@@ -390,17 +409,23 @@ export const webApi: ElectronAPI = {
       warnings: backup.warnings,
     };
   },
-  async restoreBackup(inspectionId): Promise<BackupRestoreResult> {
+  async restoreBackup(inspectionId, mode = 'replace'): Promise<BackupRestoreResult> {
     cleanupBackupOps();
+    if (!isBackupRestoreMode(mode)) throw new Error('백업 복원 방식이 올바르지 않습니다.');
     const inspection = pendingInspections.get(inspectionId);
     pendingInspections.delete(inspectionId);
     if (!inspection || inspection.expiresAt <= Date.now()) {
       throw new Error('백업 검사 시간이 만료되었습니다. 파일을 다시 선택해 주세요.');
     }
-    const rollback = await applyBackup(inspection.backup);
+    const rollback = await applyBackup(inspection.backup, mode);
     const restoreId = crypto.randomUUID();
     pendingRestores.set(restoreId, { rollback, expiresAt: Date.now() + BACKUP_TTL_MS });
-    return { restoreId, filePath: inspection.fileName, localStorage: inspection.backup.localStorage };
+    return {
+      restoreId,
+      filePath: inspection.fileName,
+      localStorage: inspection.backup.localStorage,
+      localStorageIncluded: inspection.backup.localStorageIncluded,
+    };
   },
   async commitBackupRestore(restoreId) {
     if (!pendingRestores.delete(restoreId)) throw new Error('완료할 백업 복원 작업을 찾을 수 없습니다.');

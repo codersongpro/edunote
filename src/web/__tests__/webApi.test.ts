@@ -108,6 +108,43 @@ describe('웹판 데이터·백업', () => {
     expect(await webApi.readJsonData('resource-library')).toEqual(['바뀐 자료']);
   });
 
+  // 이전 학생 메모가 백업에 없는 상태에서 전체 교체로 복원하면 남지 않아야 한다(섞임 방지).
+  const restoreFrom = async (payload: Record<string, unknown>, mode?: 'replace' | 'merge') => {
+    nextPickedFile = new File([JSON.stringify({ app: 'EduNote', schemaVersion: 2, ...payload })], 'b.json');
+    const inspection = await webApi.inspectBackup();
+    return webApi.restoreBackup(inspection!.inspectionId, mode);
+  };
+
+  it('전체 교체(기본)는 백업에 없는 데이터와 설정을 지우고 API 키는 남긴다', async () => {
+    await webApi.setApiKey('AIza-test-key-123456', 'free');
+    await webApi.setConfig({ teacherName: '현재 이름', cautionTerms: '현재 주의어' });
+    await webApi.writeJsonData('student-memos', [{ content: '이전 학생 메모' }]);
+    await webApi.writeJsonData('resource-library', ['현재 자료']);
+
+    const restored = await restoreFrom({ settings: { teacherName: '백업 이름' }, dataFiles: { 'resource-library': ['백업 자료'] }, localStorage: {} });
+    expect(restored.localStorageIncluded).toBe(true);
+    expect(await webApi.getConfig('teacherName')).toBe('백업 이름');
+    expect(await webApi.getConfig('cautionTerms')).not.toBe('현재 주의어'); // 기본값으로 되돌아감
+    expect(await webApi.readJsonData('student-memos')).toBeNull();
+    expect(await webApi.readJsonData('resource-library')).toEqual(['백업 자료']);
+    expect(await webApi.hasApiKey()).toBe(true);
+
+    await webApi.rollbackBackupRestore(restored.restoreId);
+    expect(await webApi.readJsonData('student-memos')).toEqual([{ content: '이전 학생 메모' }]);
+    expect(await webApi.getConfig('cautionTerms')).toBe('현재 주의어');
+  });
+
+  it('병합은 백업에 없는 현재 자료를 남긴다', async () => {
+    await webApi.writeJsonData('student-memos', [{ content: '이전 학생 메모' }]);
+    await restoreFrom({ settings: {}, dataFiles: { 'resource-library': ['백업 자료'] } }, 'merge');
+    expect(await webApi.readJsonData('student-memos')).toEqual([{ content: '이전 학생 메모' }]);
+    expect(await webApi.readJsonData('resource-library')).toEqual(['백업 자료']);
+  });
+
+  it('알 수 없는 복원 방식은 거부한다', async () => {
+    await expect(restoreFrom({ settings: {}, dataFiles: {} }, 'wipe' as never)).rejects.toThrow('복원 방식');
+  });
+
   it('EduNote 백업이 아닌 파일은 거부한다', async () => {
     nextPickedFile = new File(['{"hello":1}'], 'x.json');
     await expect(webApi.inspectBackup()).rejects.toThrow('EduNote 백업 파일 형식이 아닙니다.');

@@ -10,7 +10,7 @@ import { DEFAULT_BYTE_LIMITS, RECORD_KINDS, RecordKind, parseByteLimits, isValid
 import { STUDENT_DATA_TARGET_LABELS } from '../lib/studentDataCleanup';
 import { DEVELOPER_HOMEPAGE_URL, CREATOR } from '../lib/developerInfo';
 import { parseRosterInput, formatRosterForEdit, loadStudentRoster, saveStudentRoster } from '../lib/studentRoster';
-import { collectStorage, replaceStorageTransactionally } from '../lib/backupStorage';
+import { buildRestoredStorage, collectStorage, replaceStorageTransactionally } from '../lib/backupStorage';
 import { REVIEW_CHECKLIST_UPDATED_EVENT, resetReviewChecklistAcknowledgement } from './ReviewChecklist';
 import { ApiKeyScopeNotice } from './ApiKeyScopeNotice';
 import { ModelDiagnosticsPanel } from './ModelDiagnosticsPanel';
@@ -303,14 +303,24 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
         `- 설정: ${inspection.settingsCount}개\n` +
         `- 데이터 파일: ${inspection.dataFileCount}개\n` +
         `- 브라우저 저장 항목: ${inspection.localStorageCount}개\n\n` +
-        '현재 설정과 앱 자료가 백업 내용으로 덮어써집니다. 계속할까요?' + warningText,
+        '현재 설정과 앱 자료가 백업 내용으로 바뀝니다. 계속할까요?' + warningText,
       );
       if (!confirmed) return;
+      // 기본은 전체 교체다. 병합은 백업에 없는 현재 자료(다른 기기에서 만든 메모 등)를 남기고 싶을 때 고른다.
+      // API 키와 이 기기의 저장 경로는 어느 방식이든 그대로 둔다.
+      const replaceAll = window.confirm(
+        '복원 방식을 고릅니다.\n\n' +
+        '[확인] 전체 교체(권장): 백업에 없는 현재 자료(학생 메모 등)와 설정은 지우고 백업 시점으로 되돌립니다.\n' +
+        '[취소] 병합: 백업에 있는 항목만 덮어쓰고, 백업에 없는 현재 자료는 남깁니다.\n\n' +
+        'API 키와 저장 경로는 어느 방식이든 그대로 둡니다.',
+      );
+      const mode = replaceAll ? 'replace' : 'merge';
 
-      restored = await window.electronAPI.restoreBackup(inspection.inspectionId);
-      if (Object.keys(restored.localStorage).length > 0) {
+      restored = await window.electronAPI.restoreBackup(inspection.inspectionId, mode);
+      const nextStorage = buildRestoredStorage(collectStorage(localStorage), restored.localStorage, mode, restored.localStorageIncluded !== false);
+      if (nextStorage) {
         previousLocalStorage = collectStorage(localStorage);
-        replaceStorageTransactionally(localStorage, restored.localStorage);
+        replaceStorageTransactionally(localStorage, nextStorage);
       }
       await window.electronAPI.commitBackupRestore(restored.restoreId);
       restored = null;
