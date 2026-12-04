@@ -17,6 +17,7 @@ export const CONFIG_DEFAULTS = {
   onboardingDismissed: false,
   privacyModeEnabled: true,
   reviewChecklistEnabled: true,
+  reviewChecklistAcknowledged: '',
   cautionTerms: '성실함\n우수함\n대회\n수상\n자격증\n모의고사',
   lastBackupAt: '',
   // 학생 개인정보가 암호화 없이 저장되는 기능이라, 사용자가 명시적으로 켜야 동작하도록

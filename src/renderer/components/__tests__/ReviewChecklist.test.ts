@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REVIEW_CHECKLIST_UPDATED_EVENT,
   ReviewChecklist,
+  resetReviewChecklistAcknowledgement,
   reviewChecklistItems,
   type ReviewChecklistKind,
 } from '../ReviewChecklist';
@@ -12,13 +13,21 @@ describe('ReviewChecklist', () => {
   let container: HTMLDivElement;
   let root: Root;
   let enabled = true;
+  let acknowledged = '';
 
   beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    enabled = true;
+    acknowledged = '';
     (globalThis as any).window.electronAPI = {
-      getConfig: vi.fn().mockImplementation(() => Promise.resolve(enabled)),
+      getConfig: vi.fn().mockImplementation((key: string) =>
+        Promise.resolve(key === 'reviewChecklistAcknowledged' ? acknowledged : enabled)),
+      setConfig: vi.fn().mockImplementation((data: Record<string, unknown>) => {
+        if (typeof data.reviewChecklistAcknowledged === 'string') acknowledged = data.reviewChecklistAcknowledged;
+        return Promise.resolve();
+      }),
     };
   });
 
@@ -61,7 +70,7 @@ describe('ReviewChecklist', () => {
     expect(container.textContent).toContain('개인정보·보안');
     expect(container.textContent).toContain('관찰 근거·과장');
     expect(container.textContent).toContain('기재 요령');
-    expect(container.textContent).toContain('자동검토 방식이 아니라, 교사가 직접 확인하기 위한 체크리스트');
+    expect(container.textContent).toContain('자동 검토가 아니라 교사가 직접 확인하는 체크리스트');
   });
 
   it('kind를 생략하면 교무행정 문서 확인 항목을 표시한다', async () => {
@@ -110,5 +119,47 @@ describe('ReviewChecklist', () => {
 
     await render('결과', 'same-key', 'document');
     expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  });
+
+  const checkAll = async () => {
+    for (const box of Array.from(container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))) {
+      await act(async () => { box.click(); await Promise.resolve(); });
+    }
+  };
+
+  it('처음 한 번 모두 확인하면 그 영역의 다음 결과부터는 표시하지 않는다', async () => {
+    await render('첫 결과', 'student-1:first', 'student');
+    await checkAll();
+    expect(acknowledged).toBe('student');
+    // 방금 확인한 결과에서는 안내 문구를 보여 준다.
+    expect(container.textContent).toContain('다음 결과부터는 이 체크리스트를 표시하지 않습니다');
+
+    await render('다음 결과', 'student-2:next', 'student');
+    expect(container.textContent).toBe('');
+  });
+
+  it('일부만 체크하면 확인 완료로 저장하지 않는다', async () => {
+    await render('결과', 'student-1:first', 'student');
+    await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(acknowledged).toBe('');
+    await render('다음 결과', 'student-2:next', 'student');
+    expect(container.textContent).toContain('사용 전 체크리스트');
+  });
+
+  it('확인은 영역별로 따로 받는다', async () => {
+    acknowledged = 'student';
+    await render('학생 결과', 'student-1', 'student');
+    expect(container.textContent).toBe('');
+    await render('문서 결과', 'doc-1', 'document');
+    expect(container.textContent).toContain('사실 확인');
+  });
+
+  it('설정에서 다시 보기를 누르면 다시 표시한다', async () => {
+    acknowledged = 'student,document,lesson';
+    await render('결과', 'student-1', 'student');
+    expect(container.textContent).toBe('');
+    await act(async () => { await resetReviewChecklistAcknowledgement(); });
+    expect(acknowledged).toBe('');
+    expect(container.textContent).toContain('사용 전 체크리스트');
   });
 });

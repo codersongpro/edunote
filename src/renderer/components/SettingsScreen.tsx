@@ -11,7 +11,7 @@ import { STUDENT_DATA_TARGET_LABELS } from '../lib/studentDataCleanup';
 import { DEVELOPER_HOMEPAGE_URL, CREATOR } from '../lib/developerInfo';
 import { parseRosterInput, formatRosterForEdit, loadStudentRoster, saveStudentRoster } from '../lib/studentRoster';
 import { collectStorage, replaceStorageTransactionally } from '../lib/backupStorage';
-import { REVIEW_CHECKLIST_UPDATED_EVENT } from './ReviewChecklist';
+import { REVIEW_CHECKLIST_UPDATED_EVENT, resetReviewChecklistAcknowledgement } from './ReviewChecklist';
 import { ApiKeyScopeNotice } from './ApiKeyScopeNotice';
 import { ModelDiagnosticsPanel } from './ModelDiagnosticsPanel';
 import { isWeb, platformSupports, WEB_API_KEY_NOTICE } from '../lib/platform';
@@ -834,7 +834,18 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
             />
             <span>
               <span className="block text-sm font-bold text-[#44403C] dark:text-[#C4B8B0]">생성 결과 검토 체크리스트</span>
-              <span className="block text-xs text-[#78716C] dark:text-[#9C8F87] mt-0.5">생성 결과에 `사용 전 체크리스트`를 보여 줍니다. 개인정보 확인은 공통이고 학생기록·교무행정·수업자료별 항목이 더해집니다.</span>
+              <span className="block text-xs text-[#78716C] dark:text-[#9C8F87] mt-0.5">생성 결과에 `사용 전 체크리스트`를 보여 줍니다. 개인정보 확인은 공통이고 학생기록·교무행정·수업자료별 항목이 더해집니다. 영역마다 처음 한 번 모두 확인하면 그다음부터는 표시하지 않습니다.</span>
+              <button
+                type="button"
+                onClick={async event => {
+                  event.preventDefault();
+                  await resetReviewChecklistAcknowledgement();
+                  notifyToast({ type: 'success', title: '다음 생성 결과부터 체크리스트를 다시 표시합니다.' });
+                }}
+                className="mt-2 text-xs font-semibold text-[#1E88E5] hover:underline"
+              >
+                체크리스트 다시 보기
+              </button>
             </span>
           </label>
           <div>

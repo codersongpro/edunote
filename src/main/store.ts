@@ -24,6 +24,7 @@ interface StoreSchema {
   onboardingDismissed: boolean;
   privacyModeEnabled: boolean;
   reviewChecklistEnabled: boolean;
+  reviewChecklistAcknowledged: string;
   cautionTerms: string;
   lastBackupAt: string;
   autoBackupInterval: 'off' | 'daily' | 'weekly';

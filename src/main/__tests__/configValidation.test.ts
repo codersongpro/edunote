@@ -43,3 +43,15 @@ describe('sanitizeConfigEntry', () => {
     expect(sanitizeConfigEntry('fontSize', '100')).toBeUndefined();
   });
 });
+
+describe('reviewChecklistAcknowledged', () => {
+  it('정해진 영역 이름만 쉼표로 받고 중복은 합친다', () => {
+    expect(sanitizeConfigEntry('reviewChecklistAcknowledged', 'student,lesson,student')).toBe('student,lesson');
+    expect(sanitizeConfigEntry('reviewChecklistAcknowledged', '')).toBe('');
+  });
+
+  it('모르는 영역이나 문자열이 아닌 값은 버린다', () => {
+    expect(sanitizeConfigEntry('reviewChecklistAcknowledged', 'student,admin')).toBeUndefined();
+    expect(sanitizeConfigEntry('reviewChecklistAcknowledged', true)).toBeUndefined();
+  });
+});
