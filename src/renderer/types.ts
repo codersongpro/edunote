@@ -206,6 +206,7 @@ export interface GenerationRequest {
   avoidPhrases?: string[];
   privacyModeEnabled?: boolean;
   studentMemos?: string[];
+  avoidTerms?: string[];
 }
 
 export interface SubjectGenerationRequest {
@@ -220,6 +221,7 @@ export interface SubjectGenerationRequest {
   avoidPhrases?: string[];
   privacyModeEnabled?: boolean;
   studentMemos?: string[];
+  avoidTerms?: string[];
 }
 
 export interface SportsGenerationRequest {
@@ -234,6 +236,7 @@ export interface SportsGenerationRequest {
   avoidPhrases?: string[];
   privacyModeEnabled?: boolean;
   studentMemos?: string[];
+  avoidTerms?: string[];
 }
 
 export interface CreativeActivityGenerationRequest {
@@ -250,6 +253,7 @@ export interface CreativeActivityGenerationRequest {
   avoidPhrases?: string[];
   privacyModeEnabled?: boolean;
   studentMemos?: string[];
+  avoidTerms?: string[];
 }
 
 // ─── Global State ─────────────────────────────────────────────────

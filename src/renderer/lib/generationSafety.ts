@@ -17,6 +17,25 @@ export function isMemoUsedForGeneration(memo: StudentMemoRecord): boolean {
 export interface StudentGenerationExtras {
   privacyModeEnabled?: boolean;
   studentMemos?: string[];
+  // 설정의 '사용자 주의어/금지 표현'. 생성할 때도 피하도록 요청하는 설정이 켜져 있을 때만 채운다.
+  avoidTerms?: string[];
+}
+
+export const MAX_AVOID_TERMS = 30;
+const MAX_AVOID_TERM_CHARS = 30;
+
+export function parseAvoidTerms(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  const terms = value
+    .split(/\r?\n|,/)
+    .map(term => term.trim())
+    .filter(term => term.length > 0 && term.length <= MAX_AVOID_TERM_CHARS);
+  return Array.from(new Set(terms)).slice(0, MAX_AVOID_TERMS);
+}
+
+export function formatAvoidTerms(terms?: string[]): string {
+  if (!terms || terms.length === 0) return '';
+  return `\n[교사가 지정한 피할 표현]: 다음 표현은 쓰지 말고 구체적인 관찰 내용으로 바꿔 쓰세요: ${terms.map(term => `"${term.replace(/"/g, "'")}"`).join(', ')}\n`;
 }
 
 export function normalizeName(name: string): string {
@@ -31,9 +50,11 @@ export function memoStudents(memo: StudentMemoRecord): string[] {
 }
 
 export async function getStudentGenerationExtras(studentName: string): Promise<StudentGenerationExtras> {
-  const [privacyMode, memoData] = await Promise.all([
+  const [privacyMode, memoData, avoidEnabled, cautionTerms] = await Promise.all([
     window.electronAPI.getConfig('privacyModeEnabled').catch(() => true),
     window.electronAPI.readJsonData('student-memos').catch(() => null),
+    window.electronAPI.getConfig('avoidCautionTermsInGeneration').catch(() => true),
+    window.electronAPI.getConfig('cautionTerms').catch(() => ''),
   ]);
   const target = normalizeName(studentName);
   const memos = Array.isArray(memoData)
@@ -52,6 +73,7 @@ export async function getStudentGenerationExtras(studentName: string): Promise<S
   return {
     privacyModeEnabled: privacyMode !== false,
     studentMemos: memos,
+    avoidTerms: avoidEnabled === false ? [] : parseAvoidTerms(cautionTerms),
   };
 }
 

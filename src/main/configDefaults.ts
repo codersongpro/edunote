@@ -17,6 +17,7 @@ export const CONFIG_DEFAULTS = {
   onboardingDismissed: false,
   privacyModeEnabled: true,
   reviewChecklistEnabled: true,
+  avoidCautionTermsInGeneration: true,
   reviewChecklistAcknowledged: '',
   cautionTerms: '성실함\n우수함\n대회\n수상\n자격증\n모의고사',
   lastBackupAt: '',

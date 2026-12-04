@@ -140,3 +140,30 @@ describe('설정 화면 개인정보 보호 모드 설명', () => {
     container.remove();
   });
 });
+
+describe('설정 화면 주의어 생성 반영', () => {
+  it('저장된 값을 불러오고, 끈 뒤 저장하면 false로 저장한다', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const setConfig = vi.fn().mockResolvedValue(undefined);
+    const api = new Proxy({ setConfig, getConfig: vi.fn(async () => undefined) } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? vi.fn().mockResolvedValue(undefined),
+    });
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: api });
+    await act(async () => {
+      root.render(React.createElement(SettingsScreen, {}));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const label = Array.from(container.querySelectorAll('label')).find(l => l.textContent?.includes('이 표현을 피하도록 AI에 요청'))!;
+    const box = label.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(box.checked).toBe(true); // 값이 없으면 기본으로 켠다
+    await act(async () => { box.click(); });
+    const save = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === '설정 저장')!;
+    await act(async () => { save.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(setConfig).toHaveBeenCalledWith(expect.objectContaining({ avoidCautionTermsInGeneration: false }));
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});

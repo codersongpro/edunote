@@ -55,3 +55,11 @@ describe('reviewChecklistAcknowledged', () => {
     expect(sanitizeConfigEntry('reviewChecklistAcknowledged', true)).toBeUndefined();
   });
 });
+
+describe('avoidCautionTermsInGeneration', () => {
+  it('불리언만 받는다', () => {
+    expect(sanitizeConfigEntry('avoidCautionTermsInGeneration', false)).toBe(false);
+    expect(sanitizeConfigEntry('avoidCautionTermsInGeneration', true)).toBe(true);
+    expect(sanitizeConfigEntry('avoidCautionTermsInGeneration', 'false')).toBeUndefined();
+  });
+});

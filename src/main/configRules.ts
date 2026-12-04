@@ -5,7 +5,7 @@ export const MAX_STRING_VALUE_CHARS = 10_000;
 
 // 렌더러가 읽고 쓸 수 있는 설정 키 허용 목록(시크릿은 절대 넣지 않는다). 데스크톱 IPC와 웹판이 공유한다.
 // 새 설정 키를 추가하면 아래 sanitizeConfigEntryWith의 값 검증 규칙도 함께 갱신해야 한다.
-export const ALLOWED_CONFIG_KEYS = ['saveDir', 'appDataDir', 'alwaysAskPath', 'teacherName', 'schoolName', 'institution', 'schoolLevel', 'gradeClass', 'studentNames', 'studentMaleNames', 'studentFemaleNames', 'darkMode', 'apiTier', 'apiKeyLastUsable', 'onboardingDismissed', 'privacyModeEnabled', 'reviewChecklistEnabled', 'reviewChecklistAcknowledged', 'cautionTerms', 'lastBackupAt', 'autoBackupInterval', 'fontSize', 'chatFirebaseConfig', 'chatActiveRoomId', 'chatRoomHistory', 'neisByteLimits', 'eduMaterialWebSearch'];
+export const ALLOWED_CONFIG_KEYS = ['saveDir', 'appDataDir', 'alwaysAskPath', 'teacherName', 'schoolName', 'institution', 'schoolLevel', 'gradeClass', 'studentNames', 'studentMaleNames', 'studentFemaleNames', 'darkMode', 'apiTier', 'apiKeyLastUsable', 'onboardingDismissed', 'privacyModeEnabled', 'reviewChecklistEnabled', 'reviewChecklistAcknowledged', 'cautionTerms', 'avoidCautionTermsInGeneration', 'lastBackupAt', 'autoBackupInterval', 'fontSize', 'chatFirebaseConfig', 'chatActiveRoomId', 'chatRoomHistory', 'neisByteLimits', 'eduMaterialWebSearch'];
 
 const BOOLEAN_KEYS = new Set([
   'alwaysAskPath',
@@ -14,6 +14,7 @@ const BOOLEAN_KEYS = new Set([
   'onboardingDismissed',
   'privacyModeEnabled',
   'reviewChecklistEnabled',
+  'avoidCautionTermsInGeneration',
   'eduMaterialWebSearch',
 ]);
 

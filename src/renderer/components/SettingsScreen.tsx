@@ -59,6 +59,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
   const [privacyModeEnabled, setPrivacyModeEnabled] = useState(true);
   const [reviewChecklistEnabled, setReviewChecklistEnabled] = useState(true);
   const [cautionTerms, setCautionTerms] = useState('');
+  const [avoidCautionTerms, setAvoidCautionTerms] = useState(true);
   const [byteLimits, setByteLimits] = useState<Record<RecordKind, number>>(DEFAULT_BYTE_LIMITS);
   const [rosterInput, setRosterInput] = useState('');
   const [rosterSaved, setRosterSaved] = useState(false);
@@ -74,7 +75,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const [hn, tn, inst, sl, gc, stNames, stMale, stFemale, sd, add, tier, privacyMode, reviewChecklist, cautionTermList, autoBackup, rawByteLimits] = await Promise.all([
+      const [hn, tn, inst, sl, gc, stNames, stMale, stFemale, sd, add, tier, privacyMode, reviewChecklist, cautionTermList, autoBackup, rawByteLimits, avoidCautionSetting] = await Promise.all([
         window.electronAPI.hasApiKey(),
         window.electronAPI.getConfig('teacherName'),
         window.electronAPI.getConfig('institution'),
@@ -91,6 +92,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
         window.electronAPI.getConfig('cautionTerms'),
         window.electronAPI.getConfig('autoBackupInterval'),
         window.electronAPI.getConfig('neisByteLimits'),
+        window.electronAPI.getConfig('avoidCautionTermsInGeneration'),
       ]);
       if (cancelled) return;
       setHasKey(hn as boolean);
@@ -107,6 +109,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
       setPrivacyModeEnabled(privacyMode !== false);
       setReviewChecklistEnabled(reviewChecklist !== false);
       setCautionTerms(cautionTermList as string || '');
+      setAvoidCautionTerms(avoidCautionSetting !== false);
       setAutoBackupInterval((autoBackup as 'off' | 'daily' | 'weekly') || 'off');
       setByteLimits(parseByteLimits(rawByteLimits));
       setGuideExpanded(!(hn as boolean));
@@ -230,6 +233,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
       privacyModeEnabled,
       reviewChecklistEnabled,
       cautionTerms,
+      avoidCautionTermsInGeneration: avoidCautionTerms,
     });
     if (isSchoolLevel(schoolLevel)) onSchoolLevelSaved?.(schoolLevel);
     window.dispatchEvent(new CustomEvent(REVIEW_CHECKLIST_UPDATED_EVENT, { detail: reviewChecklistEnabled }));
@@ -869,6 +873,18 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
             <p className="text-xs text-[#78716C] dark:text-[#9C8F87] mt-1">
               한 줄에 하나씩 입력하면 생성 결과 화면에서 포함 여부를 알려줍니다.
             </p>
+            <label className="mt-2 flex items-start gap-2 text-xs text-[#44403C] dark:text-[#C4B8B0] cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={avoidCautionTerms}
+                onChange={e => setAvoidCautionTerms(e.target.checked)}
+              />
+              <span>
+                학생기록을 만들 때도 이 표현을 피하도록 AI에 요청
+                <span className="block text-[#78716C] dark:text-[#9C8F87]">교과세특·창체·행동특성·스포츠클럽 생성에 적용합니다. 최대 30개, 30자 이하 표현만 보냅니다. AI가 따르지 않을 수 있으니 결과 화면의 주의어 표시로 다시 확인해 주세요.</span>
+              </span>
+            </label>
           </div>
           <div>
             <label className={labelClass}>생기부 항목별 바이트 제한</label>
@@ -901,7 +917,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
                 RECORD_KINDS.map(kind => [kind, isValidByteLimit(byteLimits[kind]) ? byteLimits[kind] : DEFAULT_BYTE_LIMITS[kind]]),
               ) as Record<RecordKind, number>;
               setByteLimits(safeLimits);
-              await window.electronAPI.setConfig({ privacyModeEnabled, reviewChecklistEnabled, cautionTerms, neisByteLimits: JSON.stringify(safeLimits) });
+              await window.electronAPI.setConfig({ privacyModeEnabled, reviewChecklistEnabled, cautionTerms, avoidCautionTermsInGeneration: avoidCautionTerms, neisByteLimits: JSON.stringify(safeLimits) });
               window.dispatchEvent(new CustomEvent(REVIEW_CHECKLIST_UPDATED_EVENT, { detail: reviewChecklistEnabled }));
               setSaved(true);
               setTimeout(() => setSaved(false), 2500);

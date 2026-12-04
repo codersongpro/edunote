@@ -22,7 +22,7 @@ import type { GroundingInfo } from '../../preload/types';
 import { GUIDELINE_CONTEXT, GENERATION_EXAMPLES, SYSTEM_INSTRUCTION, SUBJECT_LIST } from '../constants';
 import { stripGeneratedCodeFences } from '../lib/generatedContent';
 import { buildExampleFormatInstruction } from '../lib/documentExamples';
-import { formatStudentMemos, getRosterGenerationExtras, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
+import { formatAvoidTerms, formatStudentMemos, getRosterGenerationExtras, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
 import { compareShortAnswer, normalizeAnswer, type QuizItem, type WorksheetItem } from '../lib/itemQuality';
 import { parseJsonObjectFromAiText } from '../lib/aiJson';
 import { DocSuggestion, formatNodesForPrompt, parseSuggestions, textToNodes } from '../lib/aiReview';
@@ -482,7 +482,7 @@ ${getDateContext()}
 [긍정적 특성]: ${positiveStr}
 [보완할 점]: ${negativeStr}
 [추가 참고사항]: ${request.additionalContext}
-${formatStudentMemos(request.studentMemos)}
+${formatStudentMemos(request.studentMemos)}${formatAvoidTerms(request.avoidTerms)}
 
 [작성 길이]: ${lengthInstruction}
 
@@ -539,7 +539,7 @@ ${tasksText}
 - 하: 입력에서 확인된 수행과 태도만 표현. 도움, 노력, 향상을 임의로 추가하지 말 것
 
 [추가 관찰내용]: ${request.additionalContext}
-${formatStudentMemos(request.studentMemos)}
+${formatStudentMemos(request.studentMemos)}${formatAvoidTerms(request.avoidTerms)}
 
 [작성 길이]: ${lengthInstruction}
 
@@ -581,7 +581,7 @@ ${getDateContext()}
 [클럽명]: ${request.clubName}
 
 [개별 활동 내용 및 태도]: ${request.additionalContext}
-${formatStudentMemos(request.studentMemos)}
+${formatStudentMemos(request.studentMemos)}${formatAvoidTerms(request.avoidTerms)}
 
 [작성 길이]: ${lengthInstruction}
 
@@ -661,7 +661,7 @@ ${typeGuide}
 [연간 지도 계획(공통)]: ${request.annualPlan}
 
 [개별 관찰 내용 및 역할]: ${request.additionalContext}
-${formatStudentMemos(request.studentMemos)}
+${formatStudentMemos(request.studentMemos)}${formatAvoidTerms(request.avoidTerms)}
 [주요 활동 키워드]: ${keywordsStr}
 
 [작성 길이]: ${lengthInstruction}
