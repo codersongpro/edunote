@@ -275,6 +275,7 @@ export const webApi: ElectronAPI = {
   async openCsvFile() {
     const file = await pickFile('.csv,text/csv');
     if (!file) return null;
+    if (file.size > 5 * 1024 * 1024) throw new Error('파일은 최대 5MiB까지 불러올 수 있습니다.');
     return { filePath: file.name, content: await file.text() };
   },
   async saveHwpx(templateName, content, meta) {

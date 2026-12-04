@@ -37,6 +37,31 @@ const MAX_URL_METADATA_BYTES = 1 * 1024 * 1024;
 const MAX_YOUTUBE_METADATA_BYTES = 2 * 1024 * 1024;
 const MAX_RESOURCE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_SHARED_JSON_BYTES = 5 * 1024 * 1024;
+// 사용자가 고른 로컬 파일(스킬 JSON·CSV)과 공유 마켓 시트의 최대 크기. 웹판(webApi·api/fetch-proxy)과 같은 5MiB.
+const MAX_LOCAL_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_MARKET_SHEET_BYTES = 5 * 1024 * 1024;
+
+// 대화상자에서 고른 텍스트 파일을 크기부터 확인한 뒤 읽는다(큰 파일을 통째로 메모리에 올리지 않는다).
+export function readDialogTextFile(filePath: string, maxBytes = MAX_LOCAL_TEXT_FILE_BYTES): string {
+  if (fs.statSync(filePath).size > maxBytes) {
+    throw new Error(`파일은 최대 ${Math.round(maxBytes / 1024 / 1024)}MiB까지 불러올 수 있습니다.`);
+  }
+  return fs.readFileSync(filePath, 'utf-8');
+}
+
+// fetch 응답 본문을 상한까지만 읽는다. Content-Length가 상한을 넘으면 본문을 받기 전에 멈춘다.
+export async function readLimitedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const limited = new BoundedDownloadBuffer(maxBytes, () => { void response.body?.cancel().catch(() => {}); });
+  limited.assertContentLength(response.headers.get('content-length') ?? undefined);
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    limited.append(Buffer.from(value));
+  }
+  return limited.toBuffer().toString('utf-8');
+}
 
 // config:get·config:set이 함께 쓰는 허용 목록(ALLOWED_CONFIG_KEYS)은 웹판과 공유하도록 configRules.ts에 있다.
 // 시크릿(나라장터 인증키 등)은 그 목록에 넣지 않는다 — isSecretKey 인터셉트가 암호화 저장으로 처리한다.
@@ -399,7 +424,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     const filePath = resolveDialogPath(filePaths[0]);
     return {
       filePath,
-      content: fs.readFileSync(filePath, 'utf-8'),
+      content: readDialogTextFile(filePath),
     };
   });
 
@@ -1021,12 +1046,14 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
       properties: ['openFile'],
     });
     if (canceled || !filePaths[0]) return null;
-    return fs.readFileSync(resolveDialogPath(filePaths[0]), 'utf-8');
+    return readDialogTextFile(resolveDialogPath(filePaths[0]));
   });
 
   // ── 공유 마켓: 구글 시트 CSV 읽기 ────────────────────────────────────
-  ipcMain.handle('data:fetch-market', async (_e, sheetId: string) => {
-    const id = encodeURIComponent(sheetId);
+  ipcMain.handle('data:fetch-market', async (_e, sheetId: unknown) => {
+    // 웹판(api/fetch-proxy)과 같은 형식 검사. 시트 ID가 아닌 값으로 임의 경로를 만들지 못하게 한다.
+    if (typeof sheetId !== 'string' || !/^[a-zA-Z0-9_-]{10,200}$/.test(sheetId)) throw new Error('시트 ID가 올바르지 않습니다.');
+    const id = sheetId;
     // 1차: 웹에 게시된 시트용 URL
     // 2차: 공유(링크) 시트용 export URL
     const urls = [
@@ -1041,7 +1068,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
           signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) { lastError = `HTTP ${res.status}`; continue; }
-        const text = await res.text();
+        const text = await readLimitedResponseText(res, MAX_MARKET_SHEET_BYTES);
         // HTML 응답(로그인 페이지 등) 걸러내기
         if (text.trimStart().startsWith('<')) { lastError = '시트가 공개되어 있지 않습니다'; continue; }
         return text;
