@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { isOwnChatMessage } from '../lib/chatMessage';
 import QRCode from 'qrcode';
 import { MessageCircle, Copy, Download, Trash2, Pin, PinOff, Video, ExternalLink } from 'lucide-react';
 import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/app';
@@ -668,7 +669,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({ view = 'manage' }) => {
           )}
           <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto bg-white dark:bg-[#221E1B] rounded-lg border border-[#EDE8E1] dark:border-[#2E2822] p-3 space-y-2">
             {messages.map(m => {
-              const mine = m.sender === (teacherName || '선생님');
+              const mine = isOwnChatMessage(m, uidRef.current, teacherName || '선생님');
               const isWhisper = !!m.to && m.to.length > 0;
               const whisperNicknames = isWhisper
                 ? m.to!.map(id => participants.find(p => p.id === id)?.nickname ?? '알 수 없음').join(', ')

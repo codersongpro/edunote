@@ -254,13 +254,20 @@
     return BUBBLE_COLORS[hash % BUBBLE_COLORS.length];
   }
 
+  // 내가 보낸 메시지인지는 이름이 아니라 senderUid로 판단한다. 같은 닉네임을 쓰는 다른 사람(선생님 포함)의
+  // 메시지를 내 것처럼 보이지 않게 한다. senderUid가 없는 예전 메시지만 닉네임으로 비교한다.
+  function isOwnMessage(data, myUid, myNickname) {
+    if (data.senderUid) return !!myUid && data.senderUid === myUid;
+    return !!myNickname && data.sender === myNickname;
+  }
+
   function renderMessage(data) {
     // 귓속말(to: 받는 사람들의 uid 배열)은 보안 규칙이 그 배열에 포함된 사람과 선생님에게만 전달해주지만,
     // 혹시를 대비해 화면에서도 한 번 더 내 것이 아니면 표시하지 않는다.
     var isWhisper = Array.isArray(data.to) && data.to.length > 0;
     if (isWhisper && data.to.indexOf(uid) === -1) return;
     var sender = data.sender || '익명';
-    var mine = !!nickname && sender === nickname && !isWhisper;
+    var mine = isOwnMessage(data, uid, nickname) && !isWhisper;
     var div = document.createElement('div');
     div.className = 'msg' + (mine ? ' mine' : '');
     if (mine) {
