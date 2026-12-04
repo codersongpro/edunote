@@ -4,6 +4,7 @@ import { useTour } from '../TourContext';
 import { safeSetItem } from '../lib/safeStorage';
 import { isWeb } from '../lib/platform';
 import { toCsv } from '../lib/csv';
+import { STUDENT_MEMO_STORAGE_KEY } from '../lib/studentMemoStore';
 
 interface Memo {
   id: string;
@@ -14,10 +15,13 @@ interface Memo {
   createdAt: number;
   updatedAt: number;
   color: string;
+  // false면 학생기록 생성 근거에서 뺀다(값이 없으면 근거로 쓴다).
+  useForGeneration?: boolean;
+  source?: 'memo' | 'counseling';
 }
 
 const COLORS = ['#FFF9C4', '#FCE4EC', '#E8F5E9', '#E3F2FD', '#F3E5F5', '#FFF3E0'];
-const STORAGE_KEY = 'eduNote_studentMemos_v1';
+const STORAGE_KEY = STUDENT_MEMO_STORAGE_KEY;
 
 const StudentMemoBoard: React.FC = () => {
   const { startTour } = useTour();
@@ -117,6 +121,10 @@ const StudentMemoBoard: React.FC = () => {
     );
     saveMemos(updated);
     setEditingId(null);
+  };
+
+  const handleToggleGeneration = (id: string, use: boolean) => {
+    saveMemos(memos.map(m => (m.id === id ? { ...m, useForGeneration: use } : m)));
   };
 
   const handleDelete = (id: string) => {
@@ -343,7 +351,25 @@ const StudentMemoBoard: React.FC = () => {
                     <p className="text-xs text-[#1C1917] flex-1 whitespace-pre-wrap break-words">
                       {memo.content || <span className="text-[#A8A29E] italic">메모 없음</span>}
                     </p>
-                    <p className="text-[10px] text-[#78716C] mt-2">{formatDate(memo.updatedAt)}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-1 mt-2">
+                      <p className="text-[10px] text-[#78716C]">
+                        {memo.source === 'counseling' && <span className="mr-1 px-1 rounded bg-purple-100 text-purple-700 font-bold">상담일지</span>}
+                        {formatDate(memo.updatedAt)}
+                      </p>
+                      <label
+                        className="flex items-center gap-1 text-[10px] text-[#44403C] cursor-pointer"
+                        onClick={e => e.stopPropagation()}
+                        title="켜 두면 이 학생의 학생기록(교과세특·창체·행동특성·스포츠클럽)을 만들 때 참고자료로 함께 보냅니다."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={memo.useForGeneration !== false}
+                          onChange={e => handleToggleGeneration(memo.id, e.target.checked)}
+                          aria-label={`${memo.title || '제목 없음'} 메모를 생성 근거로 사용`}
+                        />
+                        생성 근거로 사용
+                      </label>
+                    </div>
                   </div>
                 )}
               </div>

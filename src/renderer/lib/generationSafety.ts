@@ -5,6 +5,13 @@ export interface StudentMemoRecord {
   content?: string;
   updatedAt?: number;
   createdAt?: number;
+  // false면 학생기록 생성 근거에서 뺀다. 예전 메모(값 없음)는 계속 근거로 쓴다.
+  useForGeneration?: boolean;
+  source?: 'memo' | 'counseling';
+}
+
+export function isMemoUsedForGeneration(memo: StudentMemoRecord): boolean {
+  return memo.useForGeneration !== false;
 }
 
 export interface StudentGenerationExtras {
@@ -31,7 +38,7 @@ export async function getStudentGenerationExtras(studentName: string): Promise<S
   const target = normalizeName(studentName);
   const memos = Array.isArray(memoData)
     ? (memoData as StudentMemoRecord[])
-        .filter(memo => memoStudents(memo).some(name => name === target))
+        .filter(memo => isMemoUsedForGeneration(memo) && memoStudents(memo).some(name => name === target))
         .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
         .slice(0, 5)
         .map((memo) => {

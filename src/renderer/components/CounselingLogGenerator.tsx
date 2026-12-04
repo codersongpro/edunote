@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { MessageCircle, Loader2, Copy, Download, AlertCircle } from 'lucide-react';
+import { MessageCircle, Loader2, Copy, Download, AlertCircle, StickyNote } from 'lucide-react';
 import { generateCounselingLog } from '../services/geminiService';
 import { useGenerationTracker } from '../hooks/useGenerationTracker';
 import { AppMode } from '../types';
 import { playSuccessSound } from '../lib/soundEffect';
 import { copyPlainTextToClipboard } from '../lib/clipboard';
 import { notifyToast } from '../lib/toast';
+import { appendStudentMemo } from '../lib/studentMemoStore';
 import { prepareAndRunWithAbort } from '../lib/cancellation';
 
 const COUNSELING_TYPES = ['학습상담', '생활상담', '진로상담', '심리상담', '기타'];
@@ -106,6 +107,29 @@ const CounselingLogGenerator: React.FC = () => {
 
   const handleSave = async () => {
     await window.electronAPI.saveTxt(result, `상담일지_${studentName || '학생'}_${date || new Date().toISOString().slice(0, 10)}.txt`);
+  };
+
+  // 상담 내용을 학생 메모로 남긴다. 상담 내용은 민감하므로 학생기록 생성 근거로는 기본으로 쓰지 않고,
+  // 교사가 메모 보드에서 '생성 근거로 사용'을 직접 켤 때만 반영한다.
+  const canSaveMemo = !!studentName.trim() && !!result.trim() && result !== EXAMPLE_RESULT;
+  const handleSaveMemo = async () => {
+    if (!canSaveMemo) return;
+    try {
+      await appendStudentMemo({
+        title: `상담일지 ${date || new Date().toISOString().slice(0, 10)} (${counselingType})`,
+        studentNames: studentName.split(/[,\n]+/),
+        content: result,
+        source: 'counseling',
+        useForGeneration: false,
+      });
+      notifyToast({
+        type: 'success',
+        title: '학생 메모에 저장했습니다.',
+        description: "학생기록 생성에 참고하려면 학생 메모에서 '생성 근거로 사용'을 켜 주세요.",
+      });
+    } catch {
+      notifyToast({ type: 'error', title: '학생 메모 저장에 실패했습니다.' });
+    }
   };
 
   const inputClass = 'w-full bg-white dark:bg-[#2E2822] rounded-md border border-[#E7E5E4] dark:border-[#2E2822] text-[#1C1917] dark:text-[#F0EBE6] dark:placeholder-[#6B5E57] text-sm focus:border-[#1E88E5] focus:ring-1 focus:ring-[#1E88E5] outline-none p-2.5 transition-all';
@@ -229,10 +253,19 @@ const CounselingLogGenerator: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button onClick={handleCopy} className="flex items-center gap-1 text-xs text-[#78716C] dark:text-[#9C8F87] hover:text-[#1C1917] dark:hover:text-[#F0EBE6] border border-[#EDE8E1] dark:border-[#2E2822] rounded px-3 py-1.5 hover:bg-[#FAF9F7] dark:hover:bg-[#2E2822]">
                   <Copy className="w-3.5 h-3.5" />
                   {copied ? '복사됨!' : '복사'}
+                </button>
+                <button
+                  onClick={handleSaveMemo}
+                  disabled={!canSaveMemo}
+                  title={canSaveMemo ? '학생 메모에 저장합니다. 학생기록 생성 근거로는 메모에서 직접 켤 때만 씁니다.' : '학생 이름을 입력하고 상담일지를 만든 뒤 저장할 수 있습니다.'}
+                  className="flex items-center gap-1 text-xs text-[#78716C] dark:text-[#9C8F87] hover:text-[#1C1917] dark:hover:text-[#F0EBE6] border border-[#EDE8E1] dark:border-[#2E2822] rounded px-3 py-1.5 hover:bg-[#FAF9F7] dark:hover:bg-[#2E2822] disabled:opacity-40"
+                >
+                  <StickyNote className="w-3.5 h-3.5" />
+                  학생 메모에 저장
                 </button>
                 <button onClick={handleSave} className="flex items-center gap-1 text-xs text-white bg-purple-600 hover:bg-purple-700 rounded px-3 py-1.5">
                   <Download className="w-3.5 h-3.5" />
