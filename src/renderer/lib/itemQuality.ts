@@ -226,6 +226,34 @@ export function extractQuizItems(html: string): QuizItem[] | null {
 }
 
 // 단답형 비교용: 띄어쓰기·문장부호·대소문자 차이는 같은 답으로 본다.
+// 다만 숫자의 음수 부호(-10)와 소수점(3.5)은 값이 달라지므로 지우지 않는다.
+// 천 단위 쉼표(1,000)는 지워도 값이 같다.
 export function normalizeAnswer(value: string): string {
-  return value.normalize('NFC').toLowerCase().replace(/[\s.,·!?'"“”‘’()[\]{}~\-]/g, '');
+  return value
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[−–—]/g, '-')
+    .replace(/[\s,·!?'"“”‘’()[\]{}~]/g, '')
+    .replace(/\.(?!\d)|(?<!\d)\./g, '')
+    .replace(/-(?!\d)/g, '');
+}
+
+const NUMERIC_ANSWER = /^-?\d+(?:\.\d+)?$/;
+
+export type AnswerMatch = 'same' | 'partial' | 'different';
+
+// 단답형 정답 비교. 'partial'은 AI 답이 정답을 포함하지만 같다고 보기 어려운 경우(단위·부연이 붙은 답)로,
+// 자동으로 맞다고 하지 않고 교사 확인으로 돌린다.
+export function compareShortAnswer(aiAnswer: string, expected: string): AnswerMatch {
+  const a = normalizeAnswer(aiAnswer);
+  const e = normalizeAnswer(expected);
+  if (!a || !e) return 'different';
+  if (a === e) return 'same';
+  if (NUMERIC_ANSWER.test(a) && NUMERIC_ANSWER.test(e)) return Number(a) === Number(e) ? 'same' : 'different';
+  if (NUMERIC_ANSWER.test(e)) {
+    // 숫자 정답은 다른 숫자의 일부(10 ⊂ 100, 10 ⊂ -10, 10 ⊂ 3.10)로 맞았다고 보지 않는다.
+    const escaped = e.replace(/[.\-]/g, '\\$&');
+    return new RegExp(`(?<![\\d.\\-])${escaped}(?![\\d.])`).test(a) ? 'partial' : 'different';
+  }
+  return e.length >= 2 && a.includes(e) ? 'partial' : 'different';
 }

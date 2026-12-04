@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkQuizItems, checkWorksheetItems, extractQuizItems, extractWorksheetItems, normalizeAnswer, type QuizItem } from '../itemQuality';
+import { checkQuizItems, checkWorksheetItems, compareShortAnswer, extractQuizItems, extractWorksheetItems, normalizeAnswer, type QuizItem } from '../itemQuality';
 
 const mc = (question: string, options: string[], answer: string): QuizItem => ({ type: 'multiple-choice', question, options, answer });
 
@@ -83,3 +83,33 @@ describe('퀴즈 데이터 다시 읽기와 답 비교', () => {
     expect(normalizeAnswer('DNA')).toBe(normalizeAnswer('dna'));
   });
 });
+
+describe('단답형 정답 비교', () => {
+  it('음수 부호와 소수점을 지우지 않는다', () => {
+    expect(normalizeAnswer('-10')).not.toBe(normalizeAnswer('10'));
+    expect(normalizeAnswer('3.5')).not.toBe(normalizeAnswer('35'));
+    expect(normalizeAnswer('−10')).toBe('-10');
+    expect(normalizeAnswer('1,000')).toBe('1000');
+    expect(normalizeAnswer('이산화-탄소.')).toBe(normalizeAnswer('이산화탄소'));
+  });
+
+  it('(-5)×2의 출제 정답 10과 AI 답 -10을 같은 답으로 보지 않는다', () => {
+    expect(compareShortAnswer('-10', '10')).toBe('different');
+  });
+
+  it('숫자는 값으로 비교하고, 다른 숫자의 일부는 일치로 보지 않는다', () => {
+    expect(compareShortAnswer('10.0', '10')).toBe('same');
+    expect(compareShortAnswer('100', '10')).toBe('different');
+    expect(compareShortAnswer('35', '3.5')).toBe('different');
+    expect(compareShortAnswer('답은 100개', '10')).toBe('different');
+    expect(compareShortAnswer('10개', '10')).toBe('partial');
+  });
+
+  it('정답을 포함하기만 한 답은 일치가 아니라 확인 대상으로 돌린다', () => {
+    expect(compareShortAnswer('엽 록 체', '엽록체')).toBe('same');
+    expect(compareShortAnswer('엽록체에서 일어남', '엽록체')).toBe('partial');
+    expect(compareShortAnswer('미토콘드리아', '엽록체')).toBe('different');
+    expect(compareShortAnswer('', '엽록체')).toBe('different');
+  });
+});
+

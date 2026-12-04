@@ -50,6 +50,53 @@ describe('문항 독립 풀이 검증', () => {
     expect(results[1].issues).toEqual(['그래프가 문항에 없음']);
   });
 
+  it('음수 정답과 부호만 다른 AI 답은 불일치로 판정한다', async () => {
+    reply([{ no: 1, answer: '-10', defensibleAnswers: 1, solvable: true, issues: [] }]);
+    const { results } = await verifyLessonItems({
+      kind: 'quiz',
+      items: [{ type: 'short-answer', question: '(-5)×2의 값은?', answer: '10' }],
+    }, params);
+    expect(results[0].status).toBe('mismatch');
+  });
+
+  it('정답을 포함하기만 한 단답은 정상이 아니라 확인으로 표시한다', async () => {
+    reply([{ no: 1, answer: '엽록체에서 일어남', defensibleAnswers: 1, solvable: true, issues: [] }]);
+    const { results } = await verifyLessonItems({
+      kind: 'quiz',
+      items: [{ type: 'short-answer', question: '광합성이 일어나는 세포 기관은?', answer: '엽록체' }],
+    }, params);
+    expect(results[0].status).toBe('check');
+    expect(results[0].issues[0]).toContain('정확히 같지 않음');
+  });
+
+  it('필수 필드가 빠진 응답([{}])을 정상으로 처리하지 않는다', async () => {
+    reply([{}, { solvable: true, issues: [] }]);
+    const { results } = await verifyLessonItems({
+      kind: 'worksheet',
+      items: [{ id: 'q1', text: '광합성의 재료를 쓰세요.', html: '' }, { id: 'q2', text: '광합성 장소를 쓰세요.', html: '' }],
+    }, params);
+    expect(results.map(r => r.status)).toEqual(['check', 'check']);
+    expect(results[0].issues[0]).toContain('불완전');
+  });
+
+  it('응답 순서가 섞여도 문항 번호로 맞춘다', async () => {
+    reply([
+      { no: 2, answer: 'X', defensibleAnswers: 1, solvable: true, issues: [] },
+      { no: 1, answer: '이산화 탄소', defensibleAnswers: 1, solvable: true, issues: [] },
+    ]);
+    const { results } = await verifyLessonItems({ kind: 'quiz', items: quiz.slice(0, 2) }, params);
+    expect(results.map(r => r.status)).toEqual(['ok', 'ok']);
+    expect(results[0].aiAnswer).toBe('이산화 탄소');
+  });
+
+  it('문항 번호가 중복되면 대응 관계를 알 수 없으므로 오류로 알린다', async () => {
+    reply([
+      { no: 1, answer: '이산화 탄소', defensibleAnswers: 1, solvable: true, issues: [] },
+      { no: 1, answer: 'X', defensibleAnswers: 1, solvable: true, issues: [] },
+    ]);
+    await expect(verifyLessonItems({ kind: 'quiz', items: quiz.slice(0, 2) }, params)).rejects.toThrow('문항 번호');
+  });
+
   it('결과 개수가 다르면 오류로 알린다', async () => {
     reply([{ no: 1, answer: 'O' }]);
     await expect(verifyLessonItems({ kind: 'quiz', items: quiz }, params)).rejects.toThrow('검증 결과를 읽지 못했습니다');

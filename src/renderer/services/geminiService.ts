@@ -23,7 +23,7 @@ import { GUIDELINE_CONTEXT, GENERATION_EXAMPLES, SYSTEM_INSTRUCTION, SUBJECT_LIS
 import { stripGeneratedCodeFences } from '../lib/generatedContent';
 import { buildExampleFormatInstruction } from '../lib/documentExamples';
 import { formatStudentMemos, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
-import { normalizeAnswer, type QuizItem, type WorksheetItem } from '../lib/itemQuality';
+import { compareShortAnswer, normalizeAnswer, type QuizItem, type WorksheetItem } from '../lib/itemQuality';
 import { parseJsonObjectFromAiText } from '../lib/aiJson';
 import { DocSuggestion, formatNodesForPrompt, parseSuggestions, textToNodes } from '../lib/aiReview';
 import { DocKind, maskPersonalInfo, createPersonalInfoGuard } from '../lib/docRules';
@@ -2417,6 +2417,30 @@ function resolveChoice(answer: string, options: string[]): string {
   return options.find(option => normalizeAnswer(option) === normalizeAnswer(trimmed)) ?? trimmed;
 }
 
+const INCOMPLETE_VERIFICATION_ISSUE = '검증 응답이 불완전해 판정하지 못함';
+
+// 검증 응답 한 건이 판정에 필요한 필드를 갖췄는지 본다.
+// solvable은 반드시 true/false여야 하고, 풀 수 있다고 했으면 답도 있어야 한다.
+function isCompleteVerificationEntry(entry: unknown): entry is Record<string, unknown> {
+  if (!isObjectRecord(entry) || typeof entry.solvable !== 'boolean') return false;
+  if (entry.issues !== undefined && !Array.isArray(entry.issues)) return false;
+  if (!entry.solvable) return true;
+  return typeof entry.answer === 'string' && entry.answer.trim() !== '';
+}
+
+// 응답의 no(문항 번호)로 문항과 맞춘다. 번호가 하나도 없으면 순서대로 맞추고,
+// 일부만 있거나 중복·범위 밖이면 어느 문항의 결과인지 알 수 없으므로 오류로 알린다.
+function alignVerificationEntries(entries: unknown[], count: number): unknown[] {
+  const numbers = entries.map(entry => (isObjectRecord(entry) ? Number(entry.no) : NaN));
+  const hasNo = entries.map(entry => isObjectRecord(entry) && entry.no !== undefined && entry.no !== null);
+  if (hasNo.every(flag => !flag)) return entries;
+  const valid = numbers.every(n => Number.isInteger(n) && n >= 1 && n <= count) && new Set(numbers).size === count;
+  if (!valid) throw new Error('검증 결과의 문항 번호가 맞지 않습니다. 다시 시도해주세요.');
+  const ordered: unknown[] = new Array(count);
+  entries.forEach((entry, index) => { ordered[numbers[index] - 1] = entry; });
+  return ordered;
+}
+
 export async function verifyLessonItems(input: VerifyInput, params: LessonParams): Promise<{ results: ItemVerification[]; model: string }> {
   if (input.items.length === 0) throw new Error('검증할 문항이 없습니다.');
   const prompt = `당신은 ${params.grade} ${params.subject} 문항을 검토하는 교사입니다. 아래 문항을 정답을 모르는 상태에서 직접 풀어 보고, 문항에 문제가 있는지 판단하세요.
@@ -2449,14 +2473,19 @@ ${describeItemsForSolving(input)}
   if (!Array.isArray(parsed) || parsed.length !== input.items.length) {
     throw new Error('검증 결과를 읽지 못했습니다. 다시 시도해주세요.');
   }
+  const ordered = alignVerificationEntries(parsed, input.items.length);
 
-  const results = parsed.map((entry, index): ItemVerification => {
-    const record = isObjectRecord(entry) ? entry : {};
+  const results = ordered.map((entry, index): ItemVerification => {
+    const item = `${index + 1}번`;
+    // 필수 필드가 빠진 응답(예: [{}])을 기본값으로 채워 '정상'으로 판정하지 않는다.
+    if (!isCompleteVerificationEntry(entry)) {
+      return { item, status: 'check', aiAnswer: '', issues: [INCOMPLETE_VERIFICATION_ISSUE] };
+    }
+    const record = entry;
     const issues = Array.isArray(record.issues) ? record.issues.filter((issue): issue is string => typeof issue === 'string' && issue.trim() !== '').map(issue => issue.trim()) : [];
     const solvable = record.solvable !== false;
     const multiple = Number(record.defensibleAnswers ?? 1) > 1;
     let aiAnswer = typeof record.answer === 'string' ? record.answer.trim() : '';
-    const item = `${index + 1}번`;
 
     if (input.kind === 'worksheet') {
       const status: ItemVerificationStatus = !solvable ? 'unsolvable' : issues.length || multiple ? 'check' : 'ok';
@@ -2466,6 +2495,7 @@ ${describeItemsForSolving(input)}
     const quizItem = input.items[index];
     let expected = quizItem.answer;
     let same: boolean;
+    let partial = false;
     if (quizItem.type === 'multiple-choice' && quizItem.options) {
       aiAnswer = resolveChoice(aiAnswer, quizItem.options);
       same = normalizeAnswer(aiAnswer) === normalizeAnswer(expected);
@@ -2477,11 +2507,13 @@ ${describeItemsForSolving(input)}
       expected = '(자유 응답)';
       same = true;
     } else {
-      const a = normalizeAnswer(aiAnswer);
-      const e = normalizeAnswer(expected);
-      same = a === e || (e.length >= 2 && a.includes(e));
+      // 포함 관계(단위·부연이 붙은 답)는 맞다고 단정하지 않고 교사 확인으로 돌린다.
+      const match = compareShortAnswer(aiAnswer, expected);
+      same = match !== 'different';
+      partial = match === 'partial';
     }
-    const allIssues = multiple && !issues.some(i => i.includes('둘 이상')) ? ['정답이 둘 이상 성립할 수 있음', ...issues] : issues;
+    const baseIssues = partial ? [`AI 답("${aiAnswer}")이 정답과 정확히 같지 않음`, ...issues] : issues;
+    const allIssues = multiple && !baseIssues.some(i => i.includes('둘 이상')) ? ['정답이 둘 이상 성립할 수 있음', ...baseIssues] : baseIssues;
     const status: ItemVerificationStatus = !solvable ? 'unsolvable' : !same ? 'mismatch' : allIssues.length ? 'check' : 'ok';
     return { item, status, aiAnswer, expected, issues: allIssues };
   });
