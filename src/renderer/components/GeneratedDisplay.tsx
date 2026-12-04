@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { notifyToast } from '../lib/toast';
 import { AlertTriangle, Copy, Download, FileText, Globe, History, Languages, Loader2, PenLine, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import { extractPlainText, markdownOrHtmlToHtml } from '../lib/generatedContent';
-import { sanitizeHtml } from '../lib/security';
+import { sanitizeHtml, sanitizeExportHtml } from '../lib/security';
 import { safeSetItem } from '../lib/safeStorage';
 import { TRANSLATION_LANGUAGES, languageByCode, translateHtml } from '../lib/translation';
 import { DOCUMENT_HISTORY_KEY_PREFIX } from '../lib/generationHistory';
@@ -316,8 +316,11 @@ export const GeneratedDisplay: React.FC<GeneratedDisplayProps> = ({ content, hwp
     return markdownOrHtmlToHtml(contentRef.current?.innerHTML || content);
   };
 
+  // 파일·클립보드로 내보낼 때는 앱 CSP가 없는 곳에서 열리므로 원격 리소스까지 걷어 낸 HTML을 쓴다.
+  const getExportContent = (): string => sanitizeExportHtml(getCurrentContent());
+
   const handleCopy = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const plainText = getPlainText();
     await copyHtmlToClipboard(currentHtml, plainText);
   };
@@ -482,7 +485,7 @@ export const GeneratedDisplay: React.FC<GeneratedDisplayProps> = ({ content, hwp
 
   // 현재 문서를 내장 생성기로 HWPX 파일로 저장한다 (한글이 만든 빈 문서 골격에 본문 주입).
   const handleDownloadHwpxDocument = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const docTitle = getDocumentTitle();
     try {
       await window.electronAPI.saveHwpx(docTitle, currentHtml, { title: docTitle });
@@ -493,13 +496,13 @@ export const GeneratedDisplay: React.FC<GeneratedDisplayProps> = ({ content, hwp
   };
 
   const handleDownloadHtml = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Document</title><style>@page{size:A4;margin:18mm 16mm;}body{margin:0;padding:18mm 16mm;font-family:'Malgun Gothic','Dotum',sans-serif;line-height:1.7;color:#000;background:#fff;word-break:keep-all;overflow-wrap:break-word;}table{width:100%;border-collapse:collapse;margin:10pt 0 14pt;}th,td{border:1pt solid #333;padding:8pt 10pt;vertical-align:middle;}</style></head><body>${currentHtml}</body></html>`;
     await window.electronAPI.saveFile(fullHtml, getFormattedFilename('html'), 'html');
   };
 
   const handleDownloadWord = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const fullHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Document</title><style>@page{size:A4;margin:18mm 16mm;}body{margin:0;padding:18mm 16mm;font-family:'Batang','Dotum',sans-serif;line-height:1.7;word-break:keep-all;overflow-wrap:break-word;}table{border-collapse:collapse;width:100%;border:1px solid black;margin:10pt 0 14pt;}th,td{border:1px solid black;padding:8pt 10pt;vertical-align:middle;}</style></head><body>${currentHtml}</body></html>`;
     await window.electronAPI.saveFile(fullHtml, getFormattedFilename('doc'), 'doc');
   };
@@ -531,7 +534,7 @@ export const GeneratedDisplay: React.FC<GeneratedDisplayProps> = ({ content, hwp
   };
 
   const handleCopyByFormat = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     if (copyFormat === 'excel') {
       await copyText(htmlToExcelText(currentHtml));
       return;
@@ -578,7 +581,7 @@ export const GeneratedDisplay: React.FC<GeneratedDisplayProps> = ({ content, hwp
   };
 
   const handleSavePdf = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const docTitle = getDocumentTitle();
     const filename = getFormattedFilename('pdf');
     const fullHtml = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${docTitle}</title><style>
@@ -600,7 +603,7 @@ h2,h3{page-break-after:avoid;}
   };
 
   const handleDownloadMarkdown = async () => {
-    const currentHtml = getCurrentContent();
+    const currentHtml = getExportContent();
     const mdContent = convertHtmlToMarkdown(currentHtml);
     await window.electronAPI.saveFile(mdContent, getFormattedFilename('md'), 'md');
   };

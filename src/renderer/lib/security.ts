@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import type { CustomTool, CustomToolInput } from '../types';
 
 const MAX_IMPORTED_HTML_LENGTH = 250_000;
@@ -23,50 +24,95 @@ export function isSafeHttpsUrl(value: string): boolean {
   }
 }
 
-export function sanitizeHtml(html: string): string {
+// ── 생성 결과 HTML 정화 ─────────────────────────────────────────────
+// AI가 만든 HTML(학생기록·공문·수업자료)과 사용자가 편집한 HTML을 화면에 넣거나 파일로 내보내기 전에
+// DOMPurify로 정화한다. 예전의 직접 만든 제거 목록은 <svg><animate>, <math>, 속성 대소문자·엔티티
+// 우회처럼 목록에 없는 경로를 놓칠 수 있었다.
+//
+// 정책은 두 가지다.
+//   - 'app'   : 앱 화면(contentEditable 편집기)에 넣을 때. 앱 CSP가 원격 이미지·폼 전송을 한 번 더 막는다.
+//   - 'export': HTML·Word·PDF 파일, 클립보드처럼 앱 밖에서 열릴 때. CSP가 없는 곳이므로 문서를 여는
+//               순간 외부 서버로 요청이 나가는 원격 리소스(이미지·CSS @import·url())까지 걷어 낸다.
+export type HtmlSanitizeProfile = 'app' | 'export';
+
+// 두 정책 공통으로 막는 요소·속성. form/formaction/base는 문서 밖으로 입력값을 보내거나
+// 상대 주소의 기준을 바꿀 수 있어 생성 문서에는 필요 없다.
+const FORBIDDEN_TAGS = [
+  'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal',
+  'link', 'meta', 'base', 'form', 'noscript',
+];
+const FORBIDDEN_ATTRS = ['action', 'formaction', 'srcdoc', 'ping', 'http-equiv'];
+
+// 문서를 여는 즉시 불러오는 자원을 가리키는 속성(링크 href는 사용자가 눌러야 하므로 제외).
+const RESOURCE_ATTRS = ['src', 'srcset', 'poster', 'background', 'lowsrc', 'dynsrc', 'data'];
+const REMOTE_URL = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i;
+const REMOTE_CSS_URL = /url\(\s*(['"]?)\s*(?:[a-z][a-z0-9+.-]*:)?\/\/[^)]*\)/gi;
+const CSS_IMPORT = /@import\b[^;]*;?/gi;
+
+function stripRemoteCss(css: string): string {
+  return css.replace(CSS_IMPORT, '').replace(REMOTE_CSS_URL, 'none');
+}
+
+function stripRemoteResources(root: ParentNode): void {
+  root.querySelectorAll('style').forEach(style => {
+    style.textContent = stripRemoteCss(style.textContent ?? '');
+  });
+  root.querySelectorAll('*').forEach(node => {
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name === 'style') {
+        const cleaned = stripRemoteCss(attr.value);
+        if (cleaned !== attr.value) node.setAttribute(attr.name, cleaned);
+        continue;
+      }
+      // SVG <image>/<use>의 href·xlink:href도 문서를 열 때 바로 불러온다.
+      const isSvgResourceHref = (name === 'href' || name === 'xlink:href') && node.namespaceURI === 'http://www.w3.org/2000/svg' && node.localName !== 'a';
+      if ((RESOURCE_ATTRS.includes(name) || isSvgResourceHref) && REMOTE_URL.test(attr.value)) {
+        node.removeAttribute(attr.name);
+      }
+    }
+  });
+}
+
+function purify(html: string, profile: HtmlSanitizeProfile): string {
+  const fragment = DOMPurify.sanitize(html, {
+    FORBID_TAGS: FORBIDDEN_TAGS,
+    FORBID_ATTR: FORBIDDEN_ATTRS,
+    // 맨 앞의 <style>이 <head>로 옮겨져 사라지지 않게 본문으로 감싸 파싱한다.
+    FORCE_BODY: true,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  if (profile === 'export') stripRemoteResources(fragment);
+  const container = document.createElement('div');
+  container.appendChild(fragment);
+  return container.innerHTML;
+}
+
+export function sanitizeHtml(html: string, profile: HtmlSanitizeProfile = 'app'): string {
   const source = String(html ?? '');
-  if (typeof DOMParser === 'undefined') {
-    return source
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, '')
-      .replace(/\s(?:href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\1/gi, '');
+  if (typeof DOMParser === 'undefined' || !DOMPurify.isSupported) {
+    // DOM이 없는 환경에서는 안전하게 정화할 수 없으므로 태그를 모두 글자로 바꾼다.
+    return source.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  const parser = new DOMParser();
-  const stripUnsafe = (root: ParentNode) => {
-    root.querySelectorAll('script, iframe, object, embed, link, meta').forEach(node => node.remove());
-    root.querySelectorAll('*').forEach((node) => {
-      Array.from(node.attributes).forEach((attr) => {
-        const name = attr.name.toLowerCase();
-        const value = attr.value.trim().toLowerCase();
-        if (
-          name.startsWith('on') ||
-          ((name === 'href' || name === 'src' || name === 'xlink:href') &&
-            (value.startsWith('javascript:') || value.startsWith('data:text/html')))
-        ) {
-          node.removeAttribute(attr.name);
-        }
-      });
-    });
-  };
-
-  // AI가 <!DOCTYPE html>·<html>·<head>·<body>를 포함한 전체 문서를 만든 경우, 이를
-  // <div>로 감싸 파싱하면 브라우저가 중첩된 html/head/body 태그를 일반 자식 요소로 넣지 않고
-  // 특수 처리해 버려(예: <title>이 본문에 낱개 요소로 새어 나옴) 구조가 흐트러진다.
-  // 이런 문서는 그대로 파싱해 <head>의 <style>과 <body> 내용만 추출해 이어붙인다.
+  // AI가 <!DOCTYPE html>·<html>·<head>·<body>를 포함한 전체 문서를 만든 경우, 이를 조각으로
+  // 파싱하면 브라우저가 중첩된 html/head/body 태그를 특수 처리해(예: <title>이 본문에 낱개 요소로
+  // 새어 나옴) 구조가 흐트러진다. 이런 문서는 그대로 파싱해(스크립트는 실행되지 않는다)
+  // <head>의 <style>과 <body> 내용만 꺼낸 뒤 같은 정책으로 정화한다.
   if (/<html[\s>]/i.test(source) || /<!DOCTYPE\s+html/i.test(source)) {
-    const fullDoc = parser.parseFromString(source, 'text/html');
-    stripUnsafe(fullDoc);
+    const fullDoc = new DOMParser().parseFromString(source, 'text/html');
     const styles = Array.from(fullDoc.head?.querySelectorAll('style') ?? [])
       .map(style => style.outerHTML)
       .join('');
-    return styles + (fullDoc.body?.innerHTML ?? '');
+    return purify(styles + (fullDoc.body?.innerHTML ?? ''), profile);
   }
 
-  const doc = parser.parseFromString(`<div>${source}</div>`, 'text/html');
-  stripUnsafe(doc);
+  return purify(source, profile);
+}
 
-  return doc.body.firstElementChild?.innerHTML ?? '';
+// 앱 밖(파일·클립보드)으로 내보낼 HTML. 편집기에서 직접 고친 내용도 이 단계를 거친다.
+export function sanitizeExportHtml(html: string): string {
+  return sanitizeHtml(html, 'export');
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
