@@ -22,7 +22,7 @@ import type { GroundingInfo } from '../../preload/types';
 import { GUIDELINE_CONTEXT, GENERATION_EXAMPLES, SYSTEM_INSTRUCTION, SUBJECT_LIST } from '../constants';
 import { stripGeneratedCodeFences } from '../lib/generatedContent';
 import { buildExampleFormatInstruction } from '../lib/documentExamples';
-import { formatStudentMemos, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
+import { formatStudentMemos, getRosterGenerationExtras, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
 import { compareShortAnswer, normalizeAnswer, type QuizItem, type WorksheetItem } from '../lib/itemQuality';
 import { parseJsonObjectFromAiText } from '../lib/aiJson';
 import { DocSuggestion, formatNodesForPrompt, parseSuggestions, textToNodes } from '../lib/aiReview';
@@ -425,6 +425,22 @@ const getLengthInstruction = (
   return `공백 포함 ${targetVal}${lengthUnit} 내외를 목표로 작성하되, 입력 사실이 부족하면 분량보다 사실 충실성을 우선하고 입력에 없는 내용을 보태지 말 것`;
 };
 
+// ─── 챗봇 개인정보 보호 ─────────────────────────────────────────────
+// 챗봇은 질문과 최근 대화를 한 덩어리로 보내므로, 합친 프롬프트 전체에 기존 두 보호 계층을 적용한다.
+// 한 번에 치환해야 대화 이력과 새 질문에서 같은 학생이 같은 대체어로 바뀐다.
+//   1) 설정의 학생 명단에 있는 이름(두 글자 이상)을 '학생1' 같은 대체어로 바꾼다(개인정보 보호 모드).
+//   2) 주민등록번호는 가리고, 휴대전화 번호는 대체어로 보낸 뒤 답변에서 되돌린다(문서 생성과 같은 규칙, 항상 적용).
+// 명단에 없는 이름·별명·성만 쓴 호칭, 학부모 이름, 주소 등은 바뀌지 않는다.
+async function protectChatPrompt(prompt: string): Promise<{ prompt: string; restore: (text: string) => string }> {
+  const { privacyModeEnabled, rosterNames } = await getRosterGenerationExtras().catch(() => ({ privacyModeEnabled: true, rosterNames: [] as string[] }));
+  const names = withStudentListPrivacy(prompt, rosterNames, privacyModeEnabled);
+  const numbers = createPersonalInfoGuard();
+  return {
+    prompt: numbers.protect(names.prompt),
+    restore: text => names.restore(numbers.restore(text)),
+  };
+}
+
 // ─── 학생기록 AI Functions ─────────────────────────────────────────
 
 export const askRecordChatbot = async (
@@ -439,7 +455,9 @@ export const askRecordChatbot = async (
       .map((m) => `[${m.role === 'user' ? '교사' : 'AI'}]: ${m.text}`)
       .join('\n');
     const fullPrompt = historyText ? `${historyText}\n[교사]: ${question}` : question;
-    return await aiGenerate(fullPrompt, RECORD_CHATBOT_SYSTEM_PROMPT(schoolLevel), { temperature: 0.7, maxOutputTokens: TEXT_OUTPUT_TOKEN_LIMIT });
+    const privacy = await protectChatPrompt(fullPrompt);
+    const answer = await aiGenerate(privacy.prompt, RECORD_CHATBOT_SYSTEM_PROMPT(schoolLevel), { temperature: 0.7, maxOutputTokens: TEXT_OUTPUT_TOKEN_LIMIT });
+    return privacy.restore(answer);
   } catch (error: any) {
     console.error('Record Chatbot Error:', error);
     throw new Error(describeGenerationError(error));
@@ -1619,7 +1637,9 @@ export const askEducationQuestion = async (
       .map((m) => `[${m.role === 'user' ? '교사' : 'AI'}]: ${m.text}`)
       .join('\n');
     const fullPrompt = historyText ? `${historyText}\n[교사]: ${question}` : question;
-    return await aiGenerate(fullPrompt, EDUCATION_QA_SYSTEM_PROMPT, { temperature: 0.7, maxOutputTokens: TEXT_OUTPUT_TOKEN_LIMIT });
+    const privacy = await protectChatPrompt(fullPrompt);
+    const answer = await aiGenerate(privacy.prompt, EDUCATION_QA_SYSTEM_PROMPT, { temperature: 0.7, maxOutputTokens: TEXT_OUTPUT_TOKEN_LIMIT });
+    return privacy.restore(answer);
   } catch (error: any) {
     console.error('Education QA Error:', error);
     throw new Error(describeGenerationError(error));
