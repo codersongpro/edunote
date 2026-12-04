@@ -34,6 +34,7 @@ import {
   type EvidenceLink,
   type ReviewStatus,
 } from '../lib/workflowFeatures';
+import { AttachmentPrivacyNotice } from './AttachmentPrivacyNotice';
 
 interface Props {
   schoolLevel: SchoolLevel;
@@ -1633,6 +1634,7 @@ const SubjectGenerator: React.FC<Props> = ({ schoolLevel }) => {
                                 </button>
                              </div>
                          </div>
+                         <AttachmentPrivacyNotice className="mb-2" />
                          
                          {isParsingFile && (
                             <div className="mb-4 p-3 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 text-sm font-bold rounded-xl text-center animate-pulse">

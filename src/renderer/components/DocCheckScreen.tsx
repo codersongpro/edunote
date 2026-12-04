@@ -284,6 +284,7 @@ const DocCheckScreen: React.FC<{ mode: Mode }> = ({ mode }) => {
             onFilesChange={setFiles}
             multiple={mode === 'review'}
             maxFiles={mode === 'review' ? 5 : 1}
+            aiNotice
           />
 
           <div>

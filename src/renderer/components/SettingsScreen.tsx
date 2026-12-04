@@ -832,7 +832,7 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) =
             />
             <span>
               <span className="block text-sm font-bold text-[#44403C] dark:text-[#C4B8B0]">개인정보 보호 모드</span>
-              <span className="block text-xs text-[#78716C] dark:text-[#9C8F87] mt-0.5">학생 이름을 대체어로 바꿔 AI에 보내고 결과에서 원래 이름으로 되돌립니다.</span>
+              <span className="block text-xs text-[#78716C] dark:text-[#9C8F87] mt-0.5" data-testid="privacy-mode-scope">'우리반 학생 명단'에 등록한 이름(2글자 이상)을 입력한 글에서 대체어로 바꿔 AI에 보내고 결과에서 원래 이름으로 되돌립니다. 첨부 파일 내용, 별명, 명단에 없는 이름은 바뀌지 않습니다. 교무행정 문서와 챗봇에서는 이 설정과 관계없이 휴대전화 번호·주민등록번호를 가립니다.</span>
             </span>
           </label>
           <label className="flex items-start gap-3 p-3 rounded-md border border-[#EDE8E1] dark:border-[#2E2822] bg-[#FAF9F7] dark:bg-[#171210] cursor-pointer">

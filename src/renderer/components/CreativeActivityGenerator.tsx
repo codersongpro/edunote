@@ -26,6 +26,7 @@ import { loadStudentRoster, RosterEntry } from '../lib/studentRoster';
 import { RosterNameHint } from './RosterNameHint';
 import { useIsMobile } from '../lib/useIsMobile';
 import { copyPlainTextToClipboard } from '../lib/clipboard';
+import { AttachmentPrivacyNotice } from './AttachmentPrivacyNotice';
 
 interface Props {
   schoolLevel: SchoolLevel;
@@ -1102,6 +1103,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
                                      </button>
                                  </div>
                              </div>
+                             <AttachmentPrivacyNotice className="mb-2" />
                              <textarea
                                  value={creativeState.currentAnnualPlan}
                                  onChange={(e) => updateCreativeState({ currentAnnualPlan: e.target.value })}

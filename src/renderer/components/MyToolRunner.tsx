@@ -202,6 +202,7 @@ const MyToolRunner: React.FC<MyToolRunnerProps> = ({ tool, onBack, onEdit, schoo
                   onFilesChange={files => setFileValues(prev => ({ ...prev, [input.id]: files }))}
                   multiple={true}
                   maxFiles={fileUploadMaxFiles}
+                  aiNotice
                 />
               ) : input.type === 'textarea' ? (
                 <textarea

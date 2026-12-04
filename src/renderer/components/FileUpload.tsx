@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { notifyToast } from '../lib/toast';
 import { Upload, X, FileText } from 'lucide-react';
 import { FileData } from '../types';
+import { AttachmentPrivacyNotice } from './AttachmentPrivacyNotice';
 
 interface FileUploadProps {
   label: string;
@@ -11,6 +12,8 @@ interface FileUploadProps {
   multiple?: boolean;
   maxFiles?: number;
   globalPaste?: boolean;
+  // 파일 내용을 AI로 보내는 곳이면 true. 첨부파일에는 이름 치환·번호 가림이 적용되지 않음을 알린다.
+  aiNotice?: boolean;
 }
 
 export const FileUpload: React.FC<FileUploadProps> = ({
@@ -21,6 +24,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   multiple = false,
   maxFiles,
   globalPaste = false,
+  aiNotice = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = React.useState(false);
@@ -205,7 +209,8 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   return (
     <div className="mb-6">
       <label className="block text-sm font-bold text-[#1C1917] dark:text-[#F0EBE6] mb-2">{label}</label>
-      
+      {aiNotice && <AttachmentPrivacyNotice className="mb-2" />}
+
       <div className="flex flex-col gap-3">
         <div 
           onClick={() => fileInputRef.current?.click()}

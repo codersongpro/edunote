@@ -115,3 +115,28 @@ describe('설정 화면 백업 불러오기', () => {
   });
 });
 
+
+// 개인정보 보호 모드 설명은 실제로 바뀌는 범위만 말해야 한다(이름 치환만으로 모든 전송이 막히는 것처럼 보이지 않게).
+describe('설정 화면 개인정보 보호 모드 설명', () => {
+  it('적용 범위와 적용되지 않는 경우를 함께 알린다', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const api = new Proxy({} as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? vi.fn().mockResolvedValue(undefined),
+    });
+    Object.defineProperty(window, 'electronAPI', { configurable: true, value: api });
+    await act(async () => {
+      root.render(React.createElement(SettingsScreen, {}));
+      await Promise.resolve();
+    });
+    const text = container.querySelector('[data-testid="privacy-mode-scope"]')?.textContent ?? '';
+    expect(text).toContain('우리반 학생 명단');
+    expect(text).toContain('첨부 파일 내용');
+    expect(text).toContain('바뀌지 않습니다');
+    expect(text).toContain('휴대전화 번호·주민등록번호');
+    expect(text).not.toBe('학생 이름을 대체어로 바꿔 AI에 보내고 결과에서 원래 이름으로 되돌립니다.');
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});

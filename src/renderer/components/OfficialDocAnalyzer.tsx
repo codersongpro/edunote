@@ -262,6 +262,7 @@ const OfficialDocAnalyzer: React.FC = () => {
             files={files}
             onFilesChange={setFiles}
             multiple={true}
+            aiNotice
           />
 
           {error && (
