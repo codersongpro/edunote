@@ -23,7 +23,15 @@ const BYTE_LIMIT_LABELS: Record<RecordKind, string> = {
   sports: '스포츠클럽',
 };
 
-const SettingsScreen: React.FC = () => {
+interface SettingsScreenProps {
+  // 저장한 학교급을 실행 중인 앱 상태(생성기 입력)에도 바로 반영한다.
+  onSchoolLevelSaved?: (level: SchoolLevel) => void;
+}
+
+const isSchoolLevel = (value: string): value is SchoolLevel =>
+  (Object.values(SchoolLevel) as string[]).includes(value);
+
+const SettingsScreen: React.FC<SettingsScreenProps> = ({ onSchoolLevelSaved }) => {
   const { showToast, setApiKeyAvailability, showActivationModal, resetGenerationState, clearStudentData } = useGlobalState();
   const [apiKey, setApiKey] = useState('');
   const [paidApiKey, setPaidApiKey] = useState('');
@@ -223,6 +231,7 @@ const SettingsScreen: React.FC = () => {
       reviewChecklistEnabled,
       cautionTerms,
     });
+    if (isSchoolLevel(schoolLevel)) onSchoolLevelSaved?.(schoolLevel);
     window.dispatchEvent(new CustomEvent(REVIEW_CHECKLIST_UPDATED_EVENT, { detail: reviewChecklistEnabled }));
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -725,6 +734,7 @@ const SettingsScreen: React.FC = () => {
                 studentMaleNames,
                 studentFemaleNames,
               });
+              if (isSchoolLevel(schoolLevel)) onSchoolLevelSaved?.(schoolLevel);
               setSaved(true);
               setTimeout(() => setSaved(false), 2500);
             }}

@@ -917,7 +917,11 @@ const App: React.FC = () => {
       case AppMode.MY_AI_TOOLS:
       case AppMode.MY_AI_TOOLS_SHARED:
         return <MyToolsScreen activeTab={myToolsActiveTab} onTabChange={handleMyToolsTabChange} schoolLevel={schoolLevel} />;
-      case AppMode.SETTINGS: return <SettingsScreen />;
+      case AppMode.SETTINGS: return (
+        <SettingsScreen
+          onSchoolLevelSaved={level => { setSchoolLevel(level); setHasEnteredStudentSection(true); }}
+        />
+      );
       case AppMode.ABOUT: return <AboutScreen />;
       case AppMode.DEMO_SAMPLES: return <DemoSamplesScreen />;
       default: return null;
