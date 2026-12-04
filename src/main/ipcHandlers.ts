@@ -948,11 +948,16 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     }
   };
 
-  ipcMain.handle('window:is-chat-open', () =>
-    BrowserWindow.getAllWindows().some(w => w.title === 'EduNote 채팅방'));
+  // 창 제목은 페이지 로드 후 index.html의 <title>("EduNote")로 바뀌므로 제목으로는 대화 창을 찾을 수 없다
+  // (찾지 못해 누를 때마다 창이 새로 생겼다). 데모 창처럼 창 참조를 직접 들고 있다가 닫히면 비운다.
+  let chatWindowRef: BrowserWindow | null = null;
+  const openChatWindow = (): BrowserWindow | null =>
+    chatWindowRef && !chatWindowRef.isDestroyed() ? chatWindowRef : null;
+
+  ipcMain.handle('window:is-chat-open', () => openChatWindow() !== null);
 
   ipcMain.handle('window:open-chat', (_e, opts?: { reload?: boolean }) => {
-    const existing = BrowserWindow.getAllWindows().find(w => w.title === 'EduNote 채팅방');
+    const existing = openChatWindow();
     if (existing) {
       if (opts?.reload) existing.webContents.reload();
       existing.focus();
@@ -974,7 +979,11 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
       },
     });
     win.setMenuBarVisibility(false);
-    win.on('closed', () => broadcastChatWindowState(false));
+    chatWindowRef = win;
+    win.on('closed', () => {
+      if (chatWindowRef === win) chatWindowRef = null;
+      broadcastChatWindowState(false);
+    });
 
     if (process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(process.env['ELECTRON_RENDERER_URL'] + '#chat');
