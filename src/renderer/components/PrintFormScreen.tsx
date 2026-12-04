@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { notifyToast } from '../lib/toast';
-import { FileDown, FileText, HelpCircle, Printer, ChevronLeft, RotateCcw } from 'lucide-react';
+import { FileDown, FileText, HelpCircle, Printer, ChevronLeft, RotateCcw, Users } from 'lucide-react';
+import { normalizeName } from '../lib/generationSafety';
 import { PRINT_FORMS, PrintForm } from '../data/printForms';
 import { useTour } from '../TourContext';
 import { getNavigationSelectionClass } from '../lib/sidebarNavigation';
@@ -120,6 +121,20 @@ export default function PrintFormScreen() {
     setValues(defaults);
   };
 
+  // 설정의 '우리반 학생 명단'을 "번호/이름" 행으로 채운다. 이미 화면에서 고친 내용은 다시 그려지며 사라진다.
+  const rosterField = selectedForm?.fields.find(field => field.type === 'table' && field.rosterFill);
+  const handleFillRoster = async () => {
+    if (!rosterField) return;
+    const raw = await window.electronAPI.getConfig('studentNames').catch(() => '');
+    const names = String(raw || '').split(/\r?\n/).map(normalizeName).filter(Boolean);
+    if (names.length === 0) {
+      notifyToast({ type: 'info', title: '우리반 학생 명단이 비어 있습니다.', description: '설정 > 우리반 학생 명단에 이름을 먼저 입력해 주세요.' });
+      return;
+    }
+    setValues(previous => ({ ...previous, [rosterField.key]: names.map((name, index) => `${index + 1}/${name}`).join('\n') }));
+    notifyToast({ type: 'success', title: `학생 ${names.length}명을 불러왔습니다.` });
+  };
+
   const handleEditableFrameLoad = useCallback(() => {
     const doc = iframeRef.current?.contentDocument;
     if (!doc?.body) return;
@@ -179,6 +194,16 @@ export default function PrintFormScreen() {
           <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-semibold">{selectedForm.category}</span>
           <span className="text-xs text-[#78716C] dark:text-[#9C8F87] compact:hidden">양식 화면을 직접 클릭해서 수정하세요.</span>
           <div data-tour="print-form-save" className="ml-auto flex gap-2 compact:ml-0 compact:w-full compact:flex-wrap">
+            {rosterField && (
+              <button
+                onClick={handleFillRoster}
+                title="설정의 우리반 학생 명단으로 표를 채웁니다. 화면에서 직접 고친 내용이 있으면 먼저 불러온 뒤 고쳐 주세요."
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-emerald-300 dark:border-emerald-700 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+              >
+                <Users className="w-3.5 h-3.5" />
+                우리반 명단 불러오기
+              </button>
+            )}
             <button
               onClick={handleReset}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[#E7E5E4] dark:border-[#2E2822] rounded-lg text-[#78716C] dark:text-[#C4B8B0] hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420] transition-colors"

@@ -392,4 +392,123 @@ export const SAMPLE_TOOLS: CustomTool[] = [
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   },
+  {
+    id: 'sample-rubric',
+    name: '채점기준표(루브릭) 만들기',
+    description: '성취기준과 평가 과제를 넣으면 평가 요소별 상·중·하 채점기준표를 표로 만듭니다.',
+    category: 'lesson',
+    inputs: [
+      { id: 'grade_subject', label: '학년·과목', type: 'text', placeholder: '예: 5학년 국어', required: true },
+      { id: 'standard', label: '성취기준', type: 'textarea', placeholder: '예: [6국01-03] 절차와 규칙을 지키고 근거를 제시하며 토론한다.', required: true },
+      { id: 'task', label: '평가 과제', type: 'textarea', placeholder: '예: 모둠별로 "학교 휴대전화 사용"을 주제로 찬반 토론하기', required: true },
+      { id: 'elements', label: '평가 요소 (선택)', type: 'text', placeholder: '예: 근거 제시, 토론 규칙, 듣기 태도 — 비우면 과제에 맞게 2~4개 제안' },
+    ],
+    promptTemplate: `다음 평가 과제의 채점기준표(루브릭)를 만들어 줘.
+
+학년·과목: {{grade_subject}}
+성취기준: {{standard}}
+평가 과제: {{task}}
+평가 요소: {{elements}}
+
+[작성 규칙]
+- 평가 요소가 비어 있으면 성취기준과 과제에서 직접 확인할 수 있는 요소 2~4개를 정한다.
+- 성취기준 코드와 문장은 입력한 그대로 쓰고, 입력에 없는 성취기준을 만들지 않는다.
+- 각 요소를 상·중·하 3단계로 나누고, 교사가 수업 중 관찰하거나 결과물에서 확인할 수 있는 행동으로 쓴다. "우수함", "부족함"처럼 판단만 담긴 말은 쓰지 않는다.
+- 단계 사이 차이가 분명하도록 같은 기준(정확성, 완성도, 근거의 수 등)으로 비교해 쓴다.
+- 학년 수준에 맞는 쉬운 표현을 쓴다.
+
+[출력 형식]
+1. 마크다운 표 하나: | 평가 요소 | 상 | 중 | 하 |
+2. 표 아래에 "채점 시 유의사항" 2~3개를 개조식으로 쓴다.
+3. 마지막에 학생에게 미리 안내할 수 있는 쉬운 말 버전 평가 기준을 3줄 이내로 쓴다.`,
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  },
+  {
+    id: 'sample-meeting-minutes',
+    name: '회의 메모로 회의록 정리',
+    description: '회의 중 적은 메모를 안건·논의·결정·후속 조치 순서의 회의록으로 정리합니다.',
+    category: 'admin',
+    inputs: [
+      { id: 'meeting_info', label: '회의 정보', type: 'text', placeholder: '예: 6월 학년협의회 / 6.3.(화) 15:00 / 3학년 연구실 / 참석 5명', required: true },
+      { id: 'notes', label: '회의 메모', type: 'textarea', placeholder: '회의 중 적은 메모를 그대로 붙여 넣으세요. 줄임말·순서가 섞여 있어도 됩니다.', required: true },
+    ],
+    promptTemplate: `다음 회의 메모를 학교에서 쓰는 회의록으로 정리해 줘.
+
+회의 정보: {{meeting_info}}
+회의 메모:
+{{notes}}
+
+[작성 규칙]
+- 메모에 있는 내용만 쓴다. 메모에 없는 결정·수치·담당자·날짜를 만들지 않는다.
+- 담당자나 기한이 메모에 없으면 "확인 필요"라고 쓴다.
+- 결정된 것과 의견만 나온 것을 구분한다.
+- 개조식으로 짧게 쓰고, 문장 끝은 "~함", "~하기로 함"처럼 맺는다.
+
+[출력 형식]
+## 회의 개요
+- 일시·장소·참석: (회의 정보에서)
+## 안건
+1. ...
+## 논의 내용
+- 안건별로 나눠 정리
+## 결정 사항
+- ...
+## 후속 조치
+| 할 일 | 담당 | 기한 |
+|---|---|---|
+## 확인이 필요한 사항
+- 메모만으로 판단하기 어려운 부분 (없으면 "없음")`,
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  },
+  {
+    id: 'sample-parent-message',
+    name: '학부모 문자 다듬기',
+    description: '전하려는 내용을 넣으면 정중하고 오해 없는 학부모 문자 초안 3가지를 만듭니다.',
+    category: 'student',
+    inputs: [
+      { id: 'purpose', label: '문자 종류', type: 'text', placeholder: '예: 준비물 안내 / 생활 지도 상담 요청 / 사과 / 감사', required: true },
+      { id: 'content', label: '전하려는 내용', type: 'textarea', placeholder: '예: 오늘 쉬는 시간에 친구와 다툼이 있었고 지금은 화해함. 집에서도 이야기 나눠 주시면 좋겠음.', required: true },
+      { id: 'tone', label: '분위기 (선택)', type: 'text', placeholder: '예: 따뜻하게 / 간결하게 / 단호하지만 정중하게' },
+    ],
+    promptTemplate: `다음 내용을 학부모에게 보낼 문자로 다듬어 줘.
+
+문자 종류: {{purpose}}
+전하려는 내용: {{content}}
+분위기: {{tone}}
+
+[작성 규칙]
+- 입력한 사실만 전한다. 사실을 부풀리거나 줄이지 않고, 입력에 없는 약속·일정을 넣지 않는다.
+- 학생을 탓하거나 단정하는 표현("항상", "또", "문제 학생")을 쓰지 않는다.
+- 학부모가 다음에 무엇을 하면 되는지(회신, 확인, 준비 등)가 있으면 분명히 쓴다.
+- 학생 이름은 "OO"로 두어 교사가 보내기 전에 직접 넣게 한다.
+- 담임교사 이름은 "담임 OOO"로 둔다.
+
+[출력 형식]
+- 안 1: 짧게 (공백 포함 90자 안팎, 단문 문자용)
+- 안 2: 보통 (200자 안팎)
+- 안 3: 자세하게 (350자 안팎, 상황 설명이 필요한 경우)
+각 안 아래에 글자 수를 적는다.
+마지막에 "보내기 전 확인"으로 오해를 부를 수 있는 표현이나 빠진 정보가 있으면 1~2줄로 알려 준다.`,
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  },
 ];
+
+// 예전 버전에 들어 있던 기본 스킬. 기본 스킬을 어디까지 넣었는지 기록이 없는 사용자는 이 목록까지 넣은 것으로 본다.
+export const LEGACY_SAMPLE_TOOL_IDS = ['sample-timer', 'sample-feedback', 'sample-cert'];
+
+// 저장된 스킬 목록에 아직 넣지 않은 기본 스킬만 더한다. 사용자가 지운 기본 스킬은 다시 넣지 않는다.
+export function mergeSampleTools(
+  stored: CustomTool[],
+  seededIds: string[] | null,
+): { tools: CustomTool[]; seededIds: string[]; added: number } {
+  const seeded = new Set(seededIds ?? LEGACY_SAMPLE_TOOL_IDS);
+  const additions = SAMPLE_TOOLS.filter(sample => !seeded.has(sample.id) && !stored.some(tool => tool.id === sample.id));
+  return {
+    tools: [...additions, ...stored],
+    seededIds: Array.from(new Set([...seeded, ...SAMPLE_TOOLS.map(sample => sample.id)])),
+    added: additions.length,
+  };
+}

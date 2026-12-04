@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { notifyToast } from '../lib/toast';
 import { CustomTool } from '../types';
-import { SAMPLE_TOOLS } from '../data/sampleTools';
+import { SAMPLE_TOOLS, mergeSampleTools } from '../data/sampleTools';
 import MyToolEditor from './MyToolEditor';
 import { safeSetItem } from '../lib/safeStorage';
 import MyToolRunner from './MyToolRunner';
@@ -17,6 +17,9 @@ import {
 import { getNavigationTabClass } from '../lib/sidebarNavigation';
 
 type Tab = 'my' | 'market';
+
+// 기본 스킬 중 이미 넣은 것의 id 목록. 지운 기본 스킬이 다시 생기지 않게 한다.
+const SEEDED_SAMPLES_DATA = 'my-tools-seeded-samples';
 type View = 'list' | 'run' | 'edit' | 'edit-html' | 'create-wizard' | 'create-chat' | 'create-html';
 
 // 구글 시트 ID와 폼 URL — 운영 시작 전까지 빈 문자열 유지
@@ -224,19 +227,21 @@ const MyToolsScreen: React.FC<{ activeTab?: Tab; onTabChange?: (t: Tab) => void;
 
   useEffect(() => {
     (async () => {
-      const stored = await window.electronAPI.readJsonData('my-tools') as CustomTool[] | null;
+      const [stored, seeded] = await Promise.all([
+        window.electronAPI.readJsonData('my-tools') as Promise<CustomTool[] | null>,
+        window.electronAPI.readJsonData(SEEDED_SAMPLES_DATA).catch(() => null),
+      ]);
       if (stored && Array.isArray(stored) && stored.length > 0) {
-        const newSamples = SAMPLE_TOOLS.filter(s => !stored.some(t => t.id === s.id));
-        if (newSamples.length > 0) {
-          const merged = [...newSamples, ...stored];
-          setTools(merged);
-          await window.electronAPI.writeJsonData('my-tools', merged);
-        } else {
-          setTools(stored);
-        }
+        // 아직 넣지 않은 기본 스킬만 더한다. 사용자가 지운 기본 스킬은 다시 넣지 않는다.
+        const seededIds = Array.isArray(seeded) ? seeded.filter((id): id is string => typeof id === 'string') : null;
+        const merged = mergeSampleTools(stored, seededIds);
+        setTools(merged.tools);
+        if (merged.added > 0) await window.electronAPI.writeJsonData('my-tools', merged.tools);
+        await window.electronAPI.writeJsonData(SEEDED_SAMPLES_DATA, merged.seededIds);
       } else {
         setTools(SAMPLE_TOOLS);
         await window.electronAPI.writeJsonData('my-tools', SAMPLE_TOOLS);
+        await window.electronAPI.writeJsonData(SEEDED_SAMPLES_DATA, SAMPLE_TOOLS.map(tool => tool.id));
       }
     })();
   }, []);

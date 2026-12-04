@@ -8,6 +8,8 @@ export interface PrintFormField {
   // type === 'table' 전용: 한 줄에 한 행, '/'로 칸을 나눠 입력하면 columns 머리글의 표로 만든다.
   columns?: string[];
   minRows?: number;
+  // type === 'table' 전용: 설정의 '우리반 학생 명단'을 "번호/이름" 행으로 채우는 버튼을 보여 준다.
+  rosterFill?: boolean;
 }
 
 export interface PrintForm {
@@ -434,6 +436,201 @@ export const PRINT_FORMS: PrintForm[] = [
 </table>
 <h2>1인 1역할</h2>
 {{역할표}}
+</div></body></html>`,
+  },
+  // ── 가정 연계 ──────────────────────────────────────────────────────
+  {
+    id: 'field-trip-application',
+    category: '가정 연계',
+    title: '교외체험학습 신청서',
+    fields: [
+      { key: '학년반번호', label: '학년·반·번호', type: 'text' },
+      { key: '이름', label: '학생 이름', type: 'text' },
+      { key: '기간', label: '체험학습 기간', type: 'text', placeholder: '2026년 6월 3일(수) ~ 6월 5일(금), 3일간' },
+      { key: '형태', label: '체험학습 형태', type: 'select', options: ['가족 동반 여행', '친인척 방문', '견학·체험 활동', '기타'] },
+      { key: '장소', label: '체험 장소', type: 'text' },
+      { key: '인솔자', label: '보호자(인솔자)', type: 'text', placeholder: '성명 / 관계 / 연락처' },
+      { key: '계획', label: '체험학습 계획', type: 'textarea', rows: 5 },
+    ],
+    htmlTemplate: `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">${baseStyle}</head><body>
+<div class="page-wrap">
+<div class="title-box">교외체험학습 신청서</div>
+<table>
+  <tr>
+    <th style="width:16%;">학년·반·번호</th><td class="nowrap" style="width:34%;">{{학년반번호}}</td>
+    <th style="width:16%;">학생 이름</th><td class="nowrap">{{이름}}</td>
+  </tr>
+  <tr><th>체험학습 기간</th><td colspan="3">{{기간}}</td></tr>
+  <tr><th>체험학습 형태</th><td class="nowrap">{{형태}}</td><th>체험 장소</th><td>{{장소}}</td></tr>
+  <tr><th>보호자(인솔자)</th><td colspan="3">{{인솔자}}</td></tr>
+</table>
+<h2>체험학습 계획 (날짜별 일정·체험 내용)</h2>
+<div class="flex-area" style="flex:1;">{{계획}}</div>
+<p style="margin:10pt 0 4pt;">위와 같이 교외체험학습을 신청합니다.</p>
+<p style="text-align:center; margin:6pt 0;">20&nbsp;&nbsp;&nbsp;&nbsp;년&nbsp;&nbsp;&nbsp;&nbsp;월&nbsp;&nbsp;&nbsp;&nbsp;일</p>
+<p style="text-align:right; margin:4pt 0;">학생&nbsp;&nbsp;{{이름}}&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(서명)</p>
+<p style="text-align:right; margin:4pt 0;">보호자&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(서명)</p>
+<div class="sig-row">
+  <div class="sig-box"><div class="sig-line"></div><p class="small">담임 확인</p></div>
+</div>
+<p class="small">※ 신청 기한·허용 일수·제출 서류는 학교 규정을 따릅니다. 학교 양식이 따로 있으면 학교 양식을 사용해 주세요.</p>
+</div></body></html>`,
+  },
+  {
+    id: 'field-trip-report',
+    category: '가정 연계',
+    title: '교외체험학습 결과보고서',
+    fields: [
+      { key: '학년반번호', label: '학년·반·번호', type: 'text' },
+      { key: '이름', label: '학생 이름', type: 'text' },
+      { key: '기간', label: '체험학습 기간', type: 'text' },
+      { key: '장소', label: '체험 장소', type: 'text' },
+      { key: '내용', label: '체험한 내용', type: 'textarea', rows: 5 },
+      { key: '느낀점', label: '알게 된 점·느낀 점', type: 'textarea', rows: 4 },
+    ],
+    htmlTemplate: `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">${baseStyle}</head><body>
+<div class="page-wrap">
+<div class="title-box">교외체험학습 결과보고서</div>
+<table>
+  <tr>
+    <th style="width:16%;">학년·반·번호</th><td class="nowrap" style="width:34%;">{{학년반번호}}</td>
+    <th style="width:16%;">학생 이름</th><td class="nowrap">{{이름}}</td>
+  </tr>
+  <tr><th>체험학습 기간</th><td class="nowrap">{{기간}}</td><th>체험 장소</th><td>{{장소}}</td></tr>
+</table>
+<h2>체험한 내용</h2>
+<div class="grow-area" style="min-height:110pt;">{{내용}}</div>
+<h2>사진·그림·입장권 붙이는 곳</h2>
+<div class="grow-area" style="min-height:150pt;"></div>
+<h2>알게 된 점·느낀 점</h2>
+<div class="flex-area lined" style="flex:1;">{{느낀점}}</div>
+<div class="sig-row">
+  <div class="sig-box"><div class="sig-line"></div><p class="small">보호자 확인</p></div>
+  <div class="sig-box"><div class="sig-line"></div><p class="small">담임 확인</p></div>
+</div>
+</div></body></html>`,
+  },
+  // ── 학급 활동 (확인·평가) ───────────────────────────────────────────
+  {
+    id: 'assignment-checklist',
+    category: '학급 활동',
+    title: '과제·준비물 체크표',
+    fields: [
+      { key: '제목', label: '확인할 과제·준비물', type: 'text', placeholder: '수학 익힘책 / 미술 준비물' },
+      { key: '학년반', label: '학년/반', type: 'text' },
+      { key: '기간', label: '기간', type: 'text', placeholder: '6월 1주 ~ 6월 2주' },
+      {
+        key: '체크표',
+        label: '학생 명단 (한 줄에 "번호/이름")',
+        type: 'table',
+        columns: ['번호', '이름', '', '', '', '', '', '', '', '', '', ''],
+        minRows: 25,
+        rosterFill: true,
+        placeholder: '1/홍길동\n2/이순신',
+      },
+    ],
+    htmlTemplate: `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">${baseStyle}
+<style>
+.check-wrap table td, .check-wrap table th { height:18pt !important; padding:2pt 4pt !important; font-size:9.5pt; }
+.check-wrap table th:nth-child(1), .check-wrap table td:nth-child(1) { width:7%; }
+.check-wrap table th:nth-child(2), .check-wrap table td:nth-child(2) { width:15%; text-align:center; }
+.check-wrap table tr { page-break-inside: avoid; }
+</style>
+</head><body>
+<div class="page-wrap check-wrap" style="height:auto; min-height:0; overflow:visible; page-break-inside:auto;">
+<div class="title-box">과제·준비물 체크표</div>
+<table style="margin-bottom:8pt;">
+  <tr>
+    <th style="width:14%;">확인 항목</th><td colspan="3">{{제목}}</td>
+  </tr>
+  <tr>
+    <th>학년/반</th><td class="nowrap" style="width:36%;">{{학년반}}</td>
+    <th style="width:14%;">기간</th><td class="nowrap">{{기간}}</td>
+  </tr>
+</table>
+<p class="small" style="margin:0 0 4pt;">빈 머리글 칸에 날짜나 과제 이름을 적고, 확인하면 ○ · 미제출은 × 로 표시합니다.</p>
+{{체크표}}
+</div></body></html>`,
+  },
+  {
+    id: 'peer-evaluation',
+    category: '학급 활동',
+    title: '모둠 동료평가지',
+    fields: [
+      { key: '활동명', label: '활동명', type: 'text', placeholder: '과학 4단원 모둠 실험' },
+      { key: '날짜', label: '날짜', type: 'text' },
+      { key: '모둠', label: '모둠 이름', type: 'text' },
+      { key: '평가자', label: '평가하는 사람', type: 'text' },
+    ],
+    htmlTemplate: `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">${baseStyle}
+<style>.peer td.star { text-align:center; font-size:15pt; letter-spacing:2px; } .peer { table-layout:fixed; } .peer th { font-size:9.5pt; white-space:normal; word-break:keep-all; }</style>
+</head><body>
+<div class="page-wrap">
+<div class="title-box">모둠 동료평가지</div>
+<table>
+  <tr>
+    <th style="width:14%;">활동명</th><td colspan="3">{{활동명}}</td>
+  </tr>
+  <tr>
+    <th>날짜</th><td class="nowrap" style="width:36%;">{{날짜}}</td>
+    <th style="width:14%;">모둠</th><td class="nowrap">{{모둠}}</td>
+  </tr>
+  <tr><th>평가하는 사람</th><td colspan="3">{{평가자}}</td></tr>
+</table>
+<h2>모둠원 평가 <span class="small">(잘한 만큼 ☆에 색칠하세요. ★★★ 아주 잘함 · ★★ 잘함 · ★ 조금 더 노력)</span></h2>
+<table class="peer">
+  <tr><th style="width:16%;">모둠원 이름</th><th style="width:16%;">적극적으로 참여했어요</th><th style="width:16%;">친구 의견을 존중했어요</th><th style="width:16%;">맡은 역할을 끝까지 했어요</th><th>고마운 점·칭찬 한마디</th></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+</table>
+<h2>나를 돌아보기</h2>
+<table class="peer">
+  <tr><th style="width:16%;">나</th><th style="width:16%;">적극적으로 참여했어요</th><th style="width:16%;">친구 의견을 존중했어요</th><th style="width:16%;">맡은 역할을 끝까지 했어요</th><th>다음에 더 잘하고 싶은 점</th></tr>
+  <tr><td style="height:36pt; text-align:center;">{{평가자}}</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+</table>
+<p class="small">※ 친구를 깎아내리는 말 대신, 잘한 점과 도움이 된 점을 구체적으로 적어 주세요.</p>
+</div></body></html>`,
+  },
+  {
+    id: 'presentation-evaluation',
+    category: '학급 활동',
+    title: '발표 평가지',
+    fields: [
+      { key: '활동명', label: '발표 주제·활동명', type: 'text', placeholder: '사회 3단원 우리 지역 소개' },
+      { key: '날짜', label: '날짜', type: 'text' },
+      { key: '평가자', label: '평가하는 사람', type: 'text' },
+    ],
+    htmlTemplate: `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">${baseStyle}
+<style>.pres td.star { text-align:center; font-size:15pt; letter-spacing:2px; } .pres { table-layout:fixed; } .pres th { font-size:9.5pt; white-space:normal; word-break:keep-all; }</style>
+</head><body>
+<div class="page-wrap">
+<div class="title-box">발표 평가지</div>
+<table>
+  <tr>
+    <th style="width:16%;">발표 주제</th><td colspan="3">{{활동명}}</td>
+  </tr>
+  <tr>
+    <th>날짜</th><td class="nowrap" style="width:34%;">{{날짜}}</td>
+    <th style="width:16%;">평가하는 사람</th><td class="nowrap">{{평가자}}</td>
+  </tr>
+</table>
+<h2>발표 듣고 평가하기 <span class="small">(★★★ 아주 잘함 · ★★ 잘함 · ★ 조금 더 노력)</span></h2>
+<table class="pres">
+  <tr><th style="width:16%;">발표자(모둠)</th><th style="width:15%;">내용이 알차요</th><th style="width:15%;">목소리·자세가 좋아요</th><th style="width:15%;">자료를 잘 활용했어요</th><th>잘한 점·궁금한 점</th></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+  <tr><td style="height:30pt;"></td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td class="star">☆☆☆</td><td></td></tr>
+</table>
+<p class="small">※ 궁금한 점은 질문 시간에 직접 물어보세요.</p>
 </div></body></html>`,
   },
 ];
