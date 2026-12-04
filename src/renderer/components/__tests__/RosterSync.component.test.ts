@@ -19,7 +19,7 @@ import { SchoolLevel } from '../../types';
 
 // 공통 명단 불러오기 버튼을 실제로 눌러, 순서만 바꾼 명단에서 기록이 다른 학생에게 붙지 않는지 본다.
 let latest: GlobalState;
-function Harness({ initial, children }: { initial: GlobalState; children: React.ReactNode }) {
+function Harness({ initial, children }: { initial: GlobalState; children?: React.ReactNode }) {
   const [state, setState] = useState(initial);
   latest = state;
   const value = {
