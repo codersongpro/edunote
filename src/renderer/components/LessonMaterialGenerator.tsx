@@ -350,14 +350,8 @@ const LessonMaterialGenerator: React.FC = () => {
     }
     setError(null);
     setIsGenerating(true);
-    if (contentType === 'WORKSHEET' || contentType === 'QUIZ') setItemVerification(null);
-    if (contentType === 'WORKSHEET') {
-      setWorksheetHtml(null);
-      setWorksheetModel('');
-    } else if (contentType === 'PLAN') {
-      setPlanContent('');
-      setPlanModel('');
-    }
+    // 기존 결과(워크시트·계획서·정답 점검)는 요청 전에 비우지 않는다. 새 결과가 성공한 뒤에만
+    // 교체해야 재생성이 실패해도 교사가 이미 만든 자료를 잃지 않는다(슬라이드·퀴즈와 같은 방식).
     startGeneration();
 
     const params: LessonParams = {
@@ -393,7 +387,6 @@ const LessonMaterialGenerator: React.FC = () => {
           }
         }
         const { text: html, model: worksheetModelUsed } = await generateLessonWorksheet(params, worksheetType, worksheetCount, includeScore, !!worksheetImageBase64);
-        setWorksheetModel(worksheetModelUsed);
         let finalHtml = extractHtml(html);
         if (worksheetImageBase64) {
           finalHtml = finalHtml.replace(
@@ -408,7 +401,9 @@ const LessonMaterialGenerator: React.FC = () => {
         });
         const linkedWorksheet = ensureWorksheetQuestionIds(finalHtml, worksheetCount);
         finalHtml = linkedWorksheet.html;
+        setItemVerification(null);
         setWorksheetHtml(finalHtml);
+        setWorksheetModel(worksheetModelUsed);
         setWorksheetId(crypto.randomUUID());
         setWorksheetVersion(1);
         setVariantHtml(null);
@@ -425,6 +420,7 @@ const LessonMaterialGenerator: React.FC = () => {
         }).catch(() => {});
       } else if (contentType === 'QUIZ') {
         const { text: html, model } = await generateLessonQuiz(params, questionCount, Array.from(selectedQuizTypes));
+        setItemVerification(null);
         setQuizHtml(html);
         setQuizModel(model);
       } else {
