@@ -85,6 +85,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const [ruleIssues, setRuleIssues] = React.useState<RecordIssue[]>([]);
   const [aiIssues, setAiIssues] = React.useState<RecordIssue[]>([]);
   const [rosterNames, setRosterNames] = React.useState<string[]>([]);
+  const [teacherName, setTeacherName] = React.useState('');
 
   const [hideNames, setHideNames] = React.useState(true);
   const [severityFilter, setSeverityFilter] = React.useState<Record<IssueSeverity, boolean>>({ error: true, warning: true, info: false });
@@ -136,7 +137,11 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     setAiIssues([]);
     setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
     try {
-      const { rosterNames: names } = await getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] }));
+      const [{ rosterNames: names }, teacher] = await Promise.all([
+        getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] })),
+        Promise.resolve(window.electronAPI.getConfig('teacherName')).catch(() => ''),
+      ]);
+      setTeacherName(typeof teacher === 'string' ? teacher : '');
       const parts: ParsedRecords[] = [];
       for (const file of files) parts.push(await readRecordFile(file, names));
       if (pasted.trim()) parts.push(parseRecordText(pasted, names));
@@ -193,7 +198,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   // ─── AI 정밀 점검 ───
-  const payload = React.useMemo(() => (aiOpen ? buildAiPayload(entries, rosterNames) : null), [aiOpen, entries, rosterNames]);
+  const payload = React.useMemo(
+    () => (aiOpen ? buildAiPayload(entries, { rosterNames, personalNames: parsed?.personalNames, teacherName }) : null),
+    [aiOpen, entries, rosterNames, parsed, teacherName],
+  );
 
   const runAi = async () => {
     if (!payload || !aiConsent) return;
@@ -310,6 +318,37 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           </div>
         </div>
 
+        <details className="group rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+          <summary className="flex items-center gap-2 cursor-pointer select-none font-semibold list-none">
+            <Info className="w-4 h-4 shrink-0" />
+            로컬 점검이 찾는 것과 놓치는 것
+            <span className="ml-auto text-xs font-normal opacity-80 group-open:hidden">펼치기</span>
+          </summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2 text-xs sm:text-sm leading-relaxed">
+            <div>
+              <p className="font-semibold mb-1">잘 찾는 것</p>
+              <ul className="list-disc pl-5 space-y-0.5">
+                <li>사전에 등록된 오탈자와 맞춤법(왠일·되서·않하 등)</li>
+                <li>빈 칸, 끝맺지 않은 문장, 짝이 맞지 않는 따옴표·괄호</li>
+                <li>같은 낱말·조사 반복, 쉼표 뒤 띄어쓰기</li>
+                <li>기재 금지어(교외 수상·등수·부모 직업 등)와 글자 수(바이트) 초과</li>
+                <li>다른 학생과 같거나 비슷한 문장</li>
+              </ul>
+            </div>
+            <div>
+              <p className="font-semibold mb-1">놓치거나 틀릴 수 있는 것</p>
+              <ul className="list-disc pl-5 space-y-0.5">
+                <li>사전에 없는 오타, 문맥상 틀린 낱말(예: 귀울이며)</li>
+                <li>문장 구조가 어색하거나 서술어가 어긋난 문장</li>
+                <li>영역에 맞지 않는 내용, 돌려 쓴 금지 표현</li>
+                <li>맞는 표현을 오류로 표시하는 경우</li>
+                <li>스캔한 PDF(이미지)는 글자를 읽지 못합니다. 학교마다 다른 나이스 출력 형식은 모두 확인하지 못했습니다.</li>
+              </ul>
+            </div>
+          </div>
+          <p className="mt-2 text-xs opacity-90">규칙으로 찾는 점검이라 모든 오류를 찾지는 못합니다. 문맥까지 보려면 AI 정밀 점검을 함께 쓰고, 마지막에는 선생님이 직접 읽어 확인해 주세요.</p>
+        </details>
+
         <section className={`${cardClass} p-4 space-y-3`}>
           <div
             onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
@@ -364,6 +403,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <Stat label="확인 필요" value={summary.warning} tone="warning" />
                 <Stat label="참고" value={summary.info} tone="info" />
               </div>
+              {(parsed.excludedFields ?? 0) > 0 && (
+                <p className="flex gap-1.5 text-xs text-emerald-700 dark:text-emerald-300"><ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />인적사항과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소) {parsed.excludedFields}줄은 기록이 아니므로 점검하지 않고 AI로도 보내지 않습니다.</p>
+              )}
               {parsed.warnings.length > 0 && (
                 <ul className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
                   {parsed.warnings.map(w => <li key={w} className="flex gap-1.5"><Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />{w}</li>)}
@@ -474,10 +516,27 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
             <div className="overflow-y-auto px-5 py-4 space-y-3 text-sm text-[#57534E] dark:text-[#C4B8B0]">
               <p>규칙으로 찾기 어려운 돌려 쓴 금지 표현, 영역에 맞지 않는 내용, 어색한 문장을 AI(Google Gemini)가 한 번 더 봅니다. 설정한 API 키로 보내며, 이 경우에만 아래 내용이 외부로 나갑니다.</p>
               <ul className="list-disc pl-5 space-y-0.5 text-xs">
-                <li>학생 이름·번호·파일 이름은 보내지 않습니다. 본문에 나온 이름은 '학생1'처럼 바꿉니다.</li>
-                <li>주민등록번호·휴대전화 번호·주소로 보이는 글자는 가립니다.</li>
+                <li>생기부 기록 영역(행동특성 및 종합의견, 교과 세특, 창체 등)의 본문만 보냅니다.</li>
+                <li>인적사항(담임 성명·주소·생년월일 등)과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소)은 보내지 않습니다{(parsed?.excludedFields ?? 0) > 0 ? ` (파일에서 ${parsed?.excludedFields}줄을 뺐습니다)` : ''}.</li>
+                <li>학생 이름·번호·파일 이름은 보내지 않습니다. 본문에 나온 학생 이름은 '학생1'처럼, 학교명·담임·출력자 이름은 '○○○'로 바꿉니다.</li>
+                <li>주민등록번호·전화번호·주소·생년월일·IP 주소·전자우편으로 보이는 글자는 가립니다.</li>
+                {payload.excludedOther > 0 && <li>영역을 알 수 없는 글 {payload.excludedOther}개는 보내지 않습니다.</li>}
+                <li>보낸 내용과 결과는 이 앱에 저장하지 않습니다. 보낼 때마다 다시 동의를 받습니다.</li>
                 <li>보내는 양: 항목 {payload.chunks.reduce((n, c) => n + c.nodes.length, 0)}개, {payload.totalChars.toLocaleString()}자, {payload.chunks.length}번에 나눠 보냄{payload.skipped > 0 ? ` (항목이 많아 ${payload.skipped}개는 제외)` : ''}</li>
               </ul>
+              <div role="note" className="flex gap-2 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">보내기 전에 알아 두세요</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    <li>가린 뒤에도 학생 활동 내용은 외부 서비스(Google)로 나갑니다. 글 속 특이한 사건이나 고유한 표현으로 학생을 짐작할 수도 있습니다.</li>
+                    <li>보낸 내용은 Google의 API 이용 약관에 따라 처리됩니다. 무료 API 키는 서비스 개선에 쓰일 수 있으니 유료 키를 권장합니다.</li>
+                    <li>가리기는 규칙으로 처리하므로 형식이 특이한 개인정보는 빠질 수 있습니다. 아래 미리보기를 꼭 확인해 주세요.</li>
+                    <li>AI도 틀릴 수 있습니다. 제안은 참고만 하고 최종 판단은 선생님이 해 주세요.</li>
+                    <li>보내기 전에 학교 개인정보 처리 지침에서 외부 AI 사용이 허용되는지 확인해 주세요.</li>
+                  </ul>
+                </div>
+              </div>
               <div>
                 <p className="text-xs font-semibold mb-1">실제로 보낼 내용 미리보기</p>
                 <pre className="max-h-64 overflow-auto rounded-lg bg-[#FAF9F7] dark:bg-[#120E0C] border border-[#EDE8E1] dark:border-[#2E2822] p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-words">

@@ -55,6 +55,14 @@ const TYPO_PAIRS: Array<[RegExp, string]> = [
   [/알맞는/g, '알맞은'], [/걸맞는/g, '걸맞은'], [/들어나/g, '드러나'], [/들어냄/g, '드러냄'],
   [/있슴/g, '있음'], [/없슴/g, '없음'], [/했슴/g, '했음'], [/하므로써/g, '함으로써'], [/함므로/g, '하므로'],
   [/정답을 맞추/g, '정답을 맞히'], [/몇 일/g, '며칠'],
+  [/왠일/g, '웬일'], [/내노라/g, '내로라'], [/일찌기/g, '일찍이'], [/번번히/g, '번번이'], [/간간히/g, '간간이'],
+  [/꾸준이/g, '꾸준히'], [/조용이/g, '조용히'], [/가벼히/g, '가벼이'], [/생각치/g, '생각지'], [/넉넉치/g, '넉넉지'],
+  [/섭섭치/g, '섭섭지'], [/거칠은/g, '거친'], [/날으는/g, '나는'], [/녹슬은/g, '녹슨'], [/돼어/g, '되어'],
+  [/되서(?=[\s.,]|$)/g, '돼서'], [/않하/g, '안 하'], [/않되/g, '안 되'], [/희노애락/g, '희로애락'], [/절대절명/g, '절체절명'],
+  [/성취률/g, '성취율'], [/참여률/g, '참여율'], [/비률/g, '비율'], [/실패률/g, '실패율'], [/출석율/g, '출석률'],
+  [/합격율/g, '합격률'], [/정답율/g, '정답률'], [/어떡게/g, '어떻게'], [/할께/g, '할게'], [/그러므로써/g, '그럼으로써'],
+  [/어줍잖/g, '어쭙잖'], [/삼가하/g, '삼가'], [/우뢰/g, '우레'], [/풍지박산/g, '풍비박산'],
+  [/쓰여진/g, '쓰인'], [/잊혀진/g, '잊힌'], [/보여진/g, '보인'], [/되어진/g, '된'],
 ];
 
 // 의존 명사·보조 용언 띄어쓰기. 자주 틀리고 오탐이 적은 것만 둔다.
@@ -178,6 +186,18 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
   // 문체: 명사형 종결(~함. ~임.)
   eachMatch(text, HONORIFIC_RE, m => out.push(issue(entry, 'warning', '문체', `높임말은 쓰지 않습니다. '~함', '~임'처럼 명사형으로 끝내 주세요: ${m[0]}`, { start: m.index, end: m.index + m[0].length })));
   eachMatch(text, PLAIN_END_RE, m => out.push(issue(entry, 'info', '문체', `문장은 '~함', '~임'처럼 명사형으로 끝냅니다: ${m[0].slice(1)}`, { start: m.index + 1, end: m.index + m[0].length })));
+  // '~해결.'처럼 명사로 끝나 서술어(~함)가 빠진 문장. 받침이 ㅁ·ㄻ인 명사형(함·임·음·이끎)과 '~다'는 제외한다.
+  eachMatch(text, /([가-힣]{2,})\.(?=\s|$)/g, m => {
+    const last = m[1].charCodeAt(m[1].length - 1) - 0xac00;
+    const jong = last % 28;
+    if (jong === 16 || jong === 10 || m[1].endsWith('다') || /^\d/.test(text[m.index - 1] ?? '')) return;
+    const end = m.index + m[0].length - 1;
+    out.push(issue(entry, 'info', '누락', `문장이 '${m[1]}'(으)로 끝나 서술어가 빠진 것 같습니다. '~함', '~임'처럼 끝맺었는지 확인해 주세요.`, { start: m.index, end }));
+  });
+  // 순위·입상 표현: 대회·행사 이름을 바꿔 써도 순위가 남아 있으면 기재 금지 대상일 수 있다.
+  eachMatch(text, /\d{1,2}\s?(?:등|위)(?=[을를으로에이가\s,.]|$)|우승|준우승|입상|입선|장려상|최우수|은상|동상/g, m => {
+    out.push(issue(entry, 'warning', '기재 금지', `순위·입상 표현이 있습니다(${m[0]}). 대회·행사 결과라면 기재할 수 없습니다.`, { start: m.index, end: m.index + m[0].length }));
+  });
 
   // 영문·특수문자
   eachMatch(text, /[A-Za-z][A-Za-z0-9+#.&-]*/g, m => {
@@ -214,6 +234,27 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
   if (kind !== 'subject' && kind !== 'individual' && kind !== 'other') {
     eachMatch(text, /영재(?:교육|학급|교육원|원)|발명(?:교육|교실|교육원)/g, m => out.push(issue(entry, 'warning', '영역 위치', '영재·발명교육 실적은 교과학습발달상황의 특기사항에 기관명 없이 적습니다.', { start: m.index, end: m.index + m[0].length })));
   }
+
+  // 누락: 빈 괄호·따옴표 짝, 끊긴 문장, 지나치게 짧은 기록
+  eachMatch(text, /\(\s*\)|\[\s*\]|「\s*」/g, m => out.push(issue(entry, 'warning', '누락', '괄호 안 내용이 비어 있습니다. 빠진 글자가 있는지 확인해 주세요.', { start: m.index, end: m.index + m[0].length })));
+  const dq = (text.match(/["“”]/g) ?? []).length;
+  if (dq % 2 === 1) out.push(issue(entry, 'warning', '띄어쓰기·부호', '큰따옴표의 짝이 맞지 않습니다.'));
+  const lastSentence = text.trim().split(/(?<=[.!?])\s+/).pop() ?? '';
+  if (!isClubNameOnly && kind !== 'other' && /(?:[가-힣](?:고|며|면서|하여|해서|하고|지만|는데|으며|에서|에게|으로|와|과|을|를|이|가|의|및))\s*$/.test(lastSentence.trim()) && lastSentence.trim().length >= 6) {
+    const end = text.trimEnd().length;
+    out.push(issue(entry, 'warning', '누락', '마지막 문장이 중간에 끊긴 것 같습니다. 뒷부분이 빠졌는지 확인해 주세요.', { start: Math.max(0, end - 8), end }));
+  }
+  eachMatch(text, /[^.\n]*(?:[가-힣](?<!사|최|보|참|광|신|원|재|경|창|금|공|선|숙|요|노|연|학|지)고|[가-힣]며|하여|하고)\.(?=\s|$)/g, m => {
+    const end = m.index + m[0].length;
+    out.push(issue(entry, 'warning', '누락', '문장이 연결 어미로 끝나 뒷말이 빠진 것 같습니다.', { start: Math.max(m.index, end - 6), end }));
+  });
+  if (!isExemptNote(text) && (kind === 'opinion' || kind === 'subject' || kind === 'individual') && text.replace(/\s/g, '').length < 15) {
+    out.push(issue(entry, 'warning', '누락', `내용이 매우 짧습니다(${text.replace(/\s/g, '').length}자). 빠진 내용이 없는지 확인해 주세요.`));
+  }
+  // 오타: 같은 낱말이 연달아 나옴, 조사 겹침
+  eachMatch(text, /(?<![가-힣])([가-힣]{2,})\s+\1(?![가-힣])/g, m => out.push(issue(entry, 'warning', '오타·맞춤법', `같은 낱말이 연달아 있습니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length, replacement: m[1] })));
+  eachMatch(text, /[가-힣](을을|를를|에서에서|으로으로|하고하고)/g, m => out.push(issue(entry, 'warning', '오타·맞춤법', `조사가 겹쳐 있습니다: ${m[0]}`, { start: m.index + 1, end: m.index + m[0].length, replacement: m[1].slice(0, m[1].length / 2) })));
+  eachMatch(text, /,(?=[가-힣A-Za-z])/g, m => out.push(issue(entry, 'info', '띄어쓰기·부호', '쉼표 뒤에 빈칸이 없습니다.', { start: m.index, end: m.index + 1, replacement: ', ' })));
 
   // 반복 문장
   const seen = new Map<string, number>();
@@ -259,33 +300,52 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
   for (const e of entries) {
     if (e.student === UNKNOWN_STUDENT || e.text.replace(/\s/g, '').length < 30 || isExemptNote(e.text)) continue;
     const key = normalizeArea(e.area);
-    groups.set(key, [...(groups.get(key) ?? []), e]);
+    const list = groups.get(key);
+    if (list) list.push(e); else groups.set(key, [e]);
   }
+  // 학생마다 비슷한 상대를 모아 알림 하나로 묶는다(같은 글을 여러 학생에게 붙여도 알림이 폭증하지 않게).
+  const matches = new Map<string, Array<{ other: RecordEntry; score: number }>>();
+  const addMatch = (self: RecordEntry, other: RecordEntry, score: number) => {
+    const list = matches.get(self.id) ?? [];
+    list.push({ other, score });
+    matches.set(self.id, list);
+  };
   for (const group of groups.values()) {
-    const flagged = new Set<string>();
+    const compact = group.map(e => e.text.replace(/\s/g, ''));
     const sets = group.map(e => bigrams(e.text));
     const tooMany = group.length > 400; // 너무 많으면 완전히 같은 글만 찾는다
     for (let i = 0; i < group.length; i++) {
       for (let j = i + 1; j < group.length; j++) {
-        const a = group[i];
-        const b = group[j];
-        if (a.student === b.student) continue;
-        const same = a.text.replace(/\s/g, '') === b.text.replace(/\s/g, '');
+        if (group[i].student === group[j].student) continue;
+        const same = compact[i] === compact[j];
         let score = same ? 1 : 0;
         if (!same && !tooMany) {
+          const [small, big] = sets[i].size <= sets[j].size ? [sets[i], sets[j]] : [sets[j], sets[i]];
+          // 크기 차이만으로 0.85를 넘을 수 없으면 건너뛴다.
+          if ((2 * small.size) / (small.size + big.size) < 0.85) continue;
           let common = 0;
-          for (const x of sets[i]) if (sets[j].has(x)) common++;
-          score = (2 * common) / (sets[i].size + sets[j].size);
+          for (const x of small) if (big.has(x)) common++;
+          score = (2 * common) / (small.size + big.size);
         }
         if (score < 0.85) continue;
-        for (const [self, other] of [[a, b], [b, a]] as const) {
-          if (flagged.has(`${self.id}|${other.id}`)) continue;
-          flagged.add(`${self.id}|${other.id}`);
-          out.push(issue(self, same ? 'error' : 'warning', '학생 간 중복', same
-            ? `다른 학생(${other.number ? `${other.number}번` : '같은 파일'})과 내용이 똑같습니다. 영역 전체가 학생 간 동일하면 정정 대상입니다.`
-            : `다른 학생(${other.number ? `${other.number}번` : '같은 파일'})과 내용이 ${Math.round(score * 100)}% 비슷합니다. 학생마다 관찰한 내용을 담았는지 확인해 주세요.`));
-        }
+        addMatch(group[i], group[j], score);
+        addMatch(group[j], group[i], score);
       }
+    }
+  }
+  const byId = new Map(entries.map(e => [e.id, e]));
+  const who = (e: RecordEntry) => (e.number ? `${e.number}번` : '학생');
+  for (const [id, list] of matches) {
+    const self = byId.get(id)!;
+    const same = list.filter(m => m.score === 1);
+    const similar = list.filter(m => m.score < 1);
+    const names = (ms: typeof list) => `${ms.slice(0, 5).map(m => who(m.other)).join(', ')}${ms.length > 5 ? ` 외 ${ms.length - 5}명` : ''}`;
+    if (same.length) {
+      out.push(issue(self, 'error', '학생 간 중복', `다른 학생 ${same.length}명(${names(same)})과 내용이 똑같습니다. 영역 전체가 학생 간 동일하면 정정 대상입니다.`));
+    }
+    if (similar.length) {
+      const top = Math.round(Math.max(...similar.map(m => m.score)) * 100);
+      out.push(issue(self, 'warning', '학생 간 중복', `다른 학생 ${similar.length}명(${names(similar)})과 내용이 비슷합니다(최대 ${top}%). 학생마다 관찰한 내용을 담았는지 확인해 주세요.`));
     }
   }
   // 영역 전체는 달라도 같은 문장을 3명 이상이 공유하면 알려 준다.
@@ -294,7 +354,8 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
     if (e.student === UNKNOWN_STUDENT) continue;
     for (const s of new Set(splitSentences(e.text))) {
       if (s.replace(/\s/g, '').length < 25) continue;
-      bySentence.set(s, [...(bySentence.get(s) ?? []), e]);
+      const list = bySentence.get(s);
+      if (list) list.push(e); else bySentence.set(s, [e]);
     }
   }
   for (const [s, list] of bySentence) {
