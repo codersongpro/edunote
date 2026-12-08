@@ -23,7 +23,7 @@ import {
   type ApiTier,
 } from '../main/GeminiService';
 import { validateGenerateArgs, validateMultipartArgs } from '../main/ipcValidation';
-import { selectActiveApiKey } from '../main/apiKeySelection';
+import { API_KEY_MISSING_MESSAGE, missingApiKeyMessage, selectActiveApiKey } from '../main/apiKeySelection';
 import { buildHwpxBytes } from '../main/hwpxDocument';
 import { ALLOWED_CONFIG_KEYS, MAX_STRING_VALUE_CHARS, sanitizeConfigEntryWith } from '../main/configRules';
 import { CONFIG_DEFAULTS } from '../main/configDefaults';
@@ -48,7 +48,7 @@ import {
 
 declare const __APP_VERSION__: string;
 
-const API_KEY_MISSING = 'API 키가 설정되지 않았습니다. 설정에서 Gemini API 키를 입력해주세요.';
+const API_KEY_MISSING = API_KEY_MISSING_MESSAGE;
 const PATH_CONFIG_KEYS = new Set(['saveDir', 'appDataDir']);
 const BROWSER_STORAGE_LABEL = '브라우저 저장소';
 
@@ -106,7 +106,7 @@ async function getActiveApi(): Promise<{ apiKey: string; apiTier: ApiTier }> {
 
 async function requireActiveApi(): Promise<{ apiKey: string; apiTier: ApiTier }> {
   const active = await getActiveApi();
-  if (!active.apiKey) throw new Error(API_KEY_MISSING);
+  if (!active.apiKey) throw new Error(missingApiKeyMessage(active.apiTier, await readSecret('geminiPaidApiKey')));
   return active;
 }
 
@@ -344,9 +344,9 @@ export const webApi: ElectronAPI = {
     // 웹판은 OS 금고가 없어 브라우저 저장소에 그대로 보관한다 — 기존 안내 UI가 이를 알리도록 true를 돌려준다.
     return { usedPlaintext: key.length > 0 };
   },
+  // 「API 사용 가능」 표시는 실제 호출과 같은 기준(지금 모드에서 쓸 키가 있는지)으로 판단한다.
   async hasApiKey() {
-    const [freeKey, paidKey] = await Promise.all([readSecret('geminiApiKey'), readSecret('geminiPaidApiKey')]);
-    return [freeKey, paidKey].some(k => k.trim().length > 0);
+    return (await getActiveApi()).apiKey.trim().length > 0;
   },
   async deleteApiKey(apiTier) {
     const target = apiTier || ((await getConfigValue('apiTier')) as ApiTier) || 'free';

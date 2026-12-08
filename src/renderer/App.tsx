@@ -1488,7 +1488,8 @@ const App: React.FC = () => {
               <span className="truncate">설정</span>
             </button>
 
-            {apiKeyAvailability === 'usable' ? (
+            {/* 사용 가능·일시 제한 표시는 지금 모드에서 쓸 키가 있을 때만 보여 준다(무료 모드에 유료 키만 있는 경우 등) */}
+            {hasApiKey && apiKeyAvailability === 'usable' ? (
               <button
                 onClick={() => goTo(AppMode.SETTINGS)}
                 className="w-full px-2 py-1.5 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-700 rounded-md text-xs text-green-700 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/40 transition-colors text-left flex items-center gap-1.5"
@@ -1496,7 +1497,7 @@ const App: React.FC = () => {
                 <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">API 사용 가능!</span>
               </button>
-            ) : apiKeyAvailability === 'wait' ? (
+            ) : hasApiKey && apiKeyAvailability === 'wait' ? (
               <button
                 onClick={() => goTo(AppMode.SETTINGS)}
                 title="API 키는 저장되어 있지만 현재 요청 제한, 토큰 소모, 잦은 요청, 모델 일시 제한 등으로 결과물을 생성하지 못한 상태입니다. 다른 키를 넣거나 잠시 기다린 뒤 다시 시도해 주세요."

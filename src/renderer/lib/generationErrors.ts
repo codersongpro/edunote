@@ -20,6 +20,9 @@ export function describeGenerationError(error: unknown): string {
   const raw = String((error as any)?.message || error || '');
   const message = raw.toLowerCase();
 
+  if (raw.includes('무료 API 키가 없습니다')) {
+    return '⚠️ [API 키 없음] 무료 모드로 설정되어 있는데 무료 API 키가 없습니다. 설정에서 「유료」 모드를 선택하거나 무료 API 키를 입력해주세요.';
+  }
   if (raw.includes('API 키가 설정되지 않았습니다')) {
     return '⚠️ [API 키 없음] Gemini API 키가 설정되지 않았습니다. 설정 화면에서 API 키를 먼저 입력해주세요.';
   }
