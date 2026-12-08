@@ -85,9 +85,9 @@ const SportsClubGenerator: React.FC<Props> = ({ schoolLevel }) => {
   const [byteLimits, setByteLimits] = useState<Record<RecordKind, number>>(DEFAULT_BYTE_LIMITS);
   useEffect(() => {
     let cancelled = false;
-    loadByteLimits().then(limits => { if (!cancelled) setByteLimits(limits); });
+    loadByteLimits(schoolLevel).then(limits => { if (!cancelled) setByteLimits(limits); });
     return () => { cancelled = true; };
-  }, []);
+  }, [schoolLevel]);
 
   // 설정에 등록한 학생 번호-이름 명렬표(로컬 전용). 번호로 입력했을 때 실명 힌트를 보여주는 데만 쓴다.
   const [roster, setRoster] = useState<RosterEntry[]>([]);
@@ -603,6 +603,13 @@ const SportsClubGenerator: React.FC<Props> = ({ schoolLevel }) => {
       </div>
 
       <div className="flex-1 overflow-hidden flex flex-col">
+        {schoolLevel === SchoolLevel.ELEMENTARY && (
+          // 2026 기재요령(초 77·82쪽): 초등학교에는 정규교육과정 내 학교스포츠클럽이 없고,
+          // 정규교육과정 이외 클럽은 동아리활동에 클럽명만 입력한다.
+          <div role="note" className="mx-4 mt-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 break-keep">
+            초등학교는 학교스포츠클럽 특기사항을 나이스에 입력하지 않습니다. 동아리활동에는 「통키반(피구반): 방과후학교스포츠클럽」처럼 클럽명만 쓰고, 여기서 만든 글은 행동특성 및 종합의견의 체육활동 관찰 참고용으로만 쓰세요.
+          </div>
+        )}
         {sportsState.step === 'SETUP' && (
             <div data-tour="sports-gen-setup" className="flex-1 overflow-y-auto p-8">
                 <div className="max-w-2xl mx-auto space-y-8">
@@ -1071,6 +1078,7 @@ const SportsClubGenerator: React.FC<Props> = ({ schoolLevel }) => {
                              <div className="mt-2 flex justify-end">
                                <AiReviewButton
                                  target="record"
+                                 schoolLevel={schoolLevel}
                                  recordKind="sports"
                                  studentName={student.name}
                                  sourceNotes={describeRecordSource(student)}

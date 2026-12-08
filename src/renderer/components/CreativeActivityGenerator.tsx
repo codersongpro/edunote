@@ -35,7 +35,10 @@ interface DuplicateResult {
   students: string[];
 }
 
-const ACTIVITY_DOMAINS = ['자율활동', '동아리활동', '진로활동', '봉사활동'];
+// 2022 개정 교육과정 창체 3개 영역(2026 기재요령). 봉사활동은 특기사항 없이 실적만 입력하므로 새로 고를 수 없게 했다.
+const ACTIVITY_DOMAINS = ['자율·자치활동', '동아리활동', '진로활동'];
+// 이전 버전에서 저장한 '자율활동'·'봉사활동' 활동도 그대로 열 수 있게 현재 값은 목록에 남긴다.
+const domainOptions = (current: string) => (current && !ACTIVITY_DOMAINS.includes(current) ? [...ACTIVITY_DOMAINS, current] : ACTIVITY_DOMAINS);
 const regenerationKey = (scope: string, studentId: string) => `${scope}\0${studentId}`;
 
 const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
@@ -68,7 +71,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
   // UI State for Adding New Activity
   const [isAddingActivity, setIsAddingActivity] = useState(false);
   const [newActivityName, setNewActivityName] = useState('');
-  const [newActivityDomain, setNewActivityDomain] = useState('자율활동');
+  const [newActivityDomain, setNewActivityDomain] = useState('자율·자치활동');
 
   // UI State for Annual Plan Image Parsing
   const [isAnalyzingPlan, setIsAnalyzingPlan] = useState(false);
@@ -82,9 +85,9 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
   const [byteLimits, setByteLimits] = useState<Record<RecordKind, number>>(DEFAULT_BYTE_LIMITS);
   useEffect(() => {
     let cancelled = false;
-    loadByteLimits().then(limits => { if (!cancelled) setByteLimits(limits); });
+    loadByteLimits(schoolLevel).then(limits => { if (!cancelled) setByteLimits(limits); });
     return () => { cancelled = true; };
-  }, []);
+  }, [schoolLevel]);
 
   // 설정에 등록한 학생 번호-이름 명렬표(로컬 전용). 번호로 입력했을 때 실명 힌트를 보여주는 데만 쓴다.
   const [roster, setRoster] = useState<RosterEntry[]>([]);
@@ -202,7 +205,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
 
       setIsAddingActivity(false);
       setNewActivityName('');
-      setNewActivityDomain('자율활동');
+      setNewActivityDomain('자율·자치활동');
   };
 
   const deleteActivity = (e: React.MouseEvent, activityName: string) => {
@@ -215,7 +218,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
       delete newDataStore[activityName];
 
       let nextActivity = '';
-      let nextType = '자율활동';
+      let nextType = '자율·자치활동';
       let nextPlan = '';
       let nextStudents: StudentCreativeActivityData[] = [];
       let nextStep: any = 'ACTIVITY_SETUP';
@@ -1061,7 +1064,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
                                      value={creativeState.currentActivityName}
                                      onChange={(e) => updateCreativeState({ currentActivityName: e.target.value })}
                                      className="w-full px-4 py-3 bg-white dark:bg-[#221E1B] border border-[#E7E5E4] dark:border-[#2E2822] rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 text-[#1C1917] dark:text-[#F0EBE6]"
-                                     placeholder="예: 1학기 자율활동"
+                                     placeholder="예: 1학기 자율·자치활동"
                                  />
                              </div>
                              <div>
@@ -1071,7 +1074,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
                                      onChange={(e) => updateCreativeState({ currentActivityType: e.target.value })}
                                      className="w-full px-4 py-3 bg-white dark:bg-[#221E1B] border border-[#E7E5E4] dark:border-[#2E2822] rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 text-[#1C1917] dark:text-[#F0EBE6] cursor-pointer"
                                  >
-                                     {ACTIVITY_DOMAINS.map(d => <option key={d} value={d}>{d}</option>)}
+                                     {domainOptions(creativeState.currentActivityType).map(d => <option key={d} value={d}>{d === '봉사활동' ? '봉사활동(이전 기준)' : d}</option>)}
                                  </select>
                              </div>
                          </div>
@@ -1550,6 +1553,7 @@ const CreativeActivityGenerator: React.FC<Props> = ({ schoolLevel }) => {
                              <div className="mt-2 flex justify-end">
                                <AiReviewButton
                                  target="record"
+                                 schoolLevel={schoolLevel}
                                  recordKind="creative"
                                  studentName={student.name}
                                  sourceNotes={describeRecordSource(student)}

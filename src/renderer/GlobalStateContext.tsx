@@ -47,7 +47,7 @@ export const initialGlobalState: GlobalState = {
     commonStudents: [{ id: '1', name: '학생 1' }],
     dataStore: {},
     currentActivityName: '',
-    currentActivityType: '자율활동',
+    currentActivityType: '자율·자치활동',
     currentAnnualPlan: '',
     activeStudents: [{ id: '1', name: '학생 1', selectedTags: [], additionalContext: '', selected: false }],
     currentStudentIndex: 0,
