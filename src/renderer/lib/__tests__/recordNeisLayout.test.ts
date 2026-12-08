@@ -1,6 +1,7 @@
 // 나이스 학교생활기록부Ⅱ PDF를 글로 뽑은 모양(여러 쪽·여러 학생·쪽마다 꼬리말)으로 파서를 확인한다.
 import { describe, expect, it } from 'vitest';
-import { parseRecordText } from '../recordParse';
+import { parseRecordText, splitSourceLines } from '../recordParse';
+import { rangesInSource } from '../recordSource';
 import { checkRecords } from '../recordCheck';
 import { buildAiPayload } from '../recordAiPayload';
 import { SchoolLevel } from '../../types';
@@ -121,5 +122,31 @@ describe('표 칸 글자가 칸 가운데에 찍힌 PDF', () => {
       ['자율활동 (1학년)', '학급 회의에서 의견을 말함.'],
       ['동아리활동 (1학년)', '독서 동아리에서 책을 읽고 느낀 점을 발표함.'],
     ]);
+  });
+});
+
+describe('원문 위치', () => {
+  const expectSegmentsMatch = (source: string) => {
+    const lines = splitSourceLines(source);
+    const parsed = parseRecordText(source);
+    for (const e of parsed.entries) {
+      for (const seg of e.segments ?? []) {
+        expect(lines[seg.line].slice(seg.lineOffset, seg.lineOffset + seg.length)).toBe(e.text.slice(seg.textOffset, seg.textOffset + seg.length));
+      }
+      // 조각 사이 이음 글자(줄바꿈 자리) 하나씩을 빼면 항목 글 전체가 조각으로 덮인다.
+      const covered = (e.segments ?? []).reduce((n, s) => n + s.length, 0);
+      if (e.text) expect(covered + (e.segments!.length - 1)).toBe(e.text.length);
+    }
+    return parsed;
+  };
+
+  it('나이스 모양 글의 모든 항목 글자가 원문 줄의 같은 글자를 가리킨다', () => {
+    expectSegmentsMatch(text);
+  });
+
+  it('칸 가운데 표시로 글을 옮겨도 원문 위치가 맞다', () => {
+    const parsed = expectSegmentsMatch(['1 김로아', '5. 행동특성 및 종합의견', '학년 행동특성 및 종합의견', '친구의 이야기를 끝까지 듣고', '1 자신의 생각을 차분하게 말함.', '모둠 활동에서 친구를', '2 도우며 협력함.'].join('\n'));
+    const second = parsed.entries.find(e => e.area.endsWith('(2학년)'))!;
+    expect(rangesInSource(second, 0, second.text.length).map(r => r.line)).toEqual([5, 6]);
   });
 });

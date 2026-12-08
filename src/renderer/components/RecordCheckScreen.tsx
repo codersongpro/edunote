@@ -7,7 +7,7 @@
 
 import React from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileUp, Info, Loader2, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
+  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileText, FileUp, Info, Loader2, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
 } from 'lucide-react';
 import { AppMode, SchoolLevel } from '../types';
 import { useGenerationTracker } from '../hooks/useGenerationTracker';
@@ -16,9 +16,10 @@ import { copyPlainTextToClipboard } from '../lib/clipboard';
 import { toCsv } from '../lib/csv';
 import { describeGenerationError } from '../lib/generationErrors';
 import { getRosterGenerationExtras } from '../lib/generationSafety';
-import { mergeParsed, makeStudentLabeler, parseRecordText, UNKNOWN_STUDENT } from '../lib/recordParse';
+import { mergeParsed, makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
 import type { ParsedRecords, RecordEntry } from '../lib/recordParse';
-import { readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
+import { parseTextWithSource, readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
+import RecordSourcePreview from './RecordSourcePreview';
 import {
   applyIssueFixes, checkRecords, ISSUE_CATEGORIES, SEVERITY_LABELS, summarizeIssues,
 } from '../lib/recordCheck';
@@ -94,6 +95,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const [search, setSearch] = React.useState('');
   const [onlyWithIssues, setOnlyWithIssues] = React.useState(true);
   const [activeIssue, setActiveIssue] = React.useState<string | null>(null);
+  // 원문 미리보기: undefined = 닫힘, null = 첫 오류부터, 문자열 = 그 오류로 바로 이동
+  const [previewIssue, setPreviewIssue] = React.useState<string | null | undefined>(undefined);
+  const [originalTexts, setOriginalTexts] = React.useState<Map<string, string>>(() => new Map());
 
   const [aiOpen, setAiOpen] = React.useState(false);
   const [aiConsent, setAiConsent] = React.useState(false);
@@ -144,13 +148,15 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
       setTeacherName(typeof teacher === 'string' ? teacher : '');
       const parts: ParsedRecords[] = [];
       for (const file of files) parts.push(await readRecordFile(file, names));
-      if (pasted.trim()) parts.push(parseRecordText(pasted, names));
+      if (pasted.trim()) parts.push(parseTextWithSource(pasted, '붙여 넣은 글', names));
       if (runId !== runIdRef.current) return;
       const merged = mergeParsed(parts);
       if (merged.entries.length === 0) throw new RecordFileError('점검할 기록을 찾지 못했습니다. 파일 내용을 확인해 주세요.');
       setRosterNames(names);
       setParsed(merged);
       setEntries(merged.entries);
+      setOriginalTexts(new Map(merged.entries.map(e => [e.id, e.text])));
+      setPreviewIssue(undefined);
       setRuleIssues(checkRecords(merged.entries, { level, rosterNames: names }));
       setStudentFilter('');
     } catch (err) {
@@ -167,6 +173,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     setPasted('');
     setParsed(null);
     setEntries([]);
+    setOriginalTexts(new Map());
+    setPreviewIssue(undefined);
     setRuleIssues([]);
     setAiIssues([]);
     setError('');
@@ -289,6 +297,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     .map(student => ({ student, list: visibleEntries.filter(e => e.student === student) }))
     .filter(g => g.list.length > 0);
   const studentCount = students.filter(s => s !== UNKNOWN_STUDENT).length;
+  const hasSource = (parsed?.sources?.length ?? 0) > 0;
+  const canPreview = (entry: RecordEntry) => hasSource && !!entry.sourceId;
+  const previewIssues = entries.filter(e => !studentFilter || e.student === studentFilter).flatMap(visibleIssues);
+  const maskText = (t: string) => (hideNames ? maskNames(t, students) : t);
 
   return (
     <div className="h-full overflow-y-auto bg-[#FAF9F7] dark:bg-[#120E0C]">
@@ -443,6 +455,12 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 {students.map(s => { const first = entries.find(e => e.student === s)!; return <option key={s} value={s}>{label(first)}</option>; })}
               </select>
               <input value={search} onChange={e => setSearch(e.target.value)} placeholder="찾기" className={`${inputClass} py-1 text-xs flex-1 min-w-[8rem]`} aria-label="결과에서 찾기" />
+              {hasSource && (
+                <button type="button" onClick={() => setPreviewIssue(null)} disabled={previewIssues.length === 0}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap">
+                  <FileText className="w-3.5 h-3.5" /> 원문에서 오류 보기
+                </button>
+              )}
               <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0]">
                 <input type="checkbox" checked={onlyWithIssues} onChange={e => setOnlyWithIssues(e.target.checked)} className="accent-violet-600" /> 문제 있는 항목만
               </label>
@@ -488,9 +506,17 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                                   </div>
                                   <p className="mt-0.5 text-xs leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{hideNames ? maskNames(i.message, students) : i.message}</p>
                                 </div>
-                                {i.replacement !== undefined && (
-                                  <button type="button" onClick={() => applyFixes(entry, i)} className="self-start text-[11px] px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap">적용</button>
-                                )}
+                                <div className="self-start flex flex-col gap-1">
+                                  {canPreview(entry) && (
+                                    <button type="button" onClick={() => setPreviewIssue(i.id)} title="올린 원문에서 이 오류 위치 보기"
+                                      className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap">
+                                      <FileText className="w-3 h-3" /> 원문
+                                    </button>
+                                  )}
+                                  {i.replacement !== undefined && (
+                                    <button type="button" onClick={() => applyFixes(entry, i)} className="text-[11px] px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap">적용</button>
+                                  )}
+                                </div>
                               </li>
                             );
                           })}
@@ -505,6 +531,19 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           </>
         )}
       </div>
+
+      {previewIssue !== undefined && parsed?.sources && (
+        <RecordSourcePreview
+          sources={parsed.sources}
+          entries={entries}
+          issues={previewIssue && !previewIssues.some(i => i.id === previewIssue) ? [...previewIssues, ...issues.filter(i => i.id === previewIssue)] : previewIssues}
+          originalTexts={originalTexts}
+          label={label}
+          mask={maskText}
+          initialIssueId={previewIssue}
+          onClose={() => setPreviewIssue(undefined)}
+        />
+      )}
 
       {aiOpen && payload && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="record-ai-title">

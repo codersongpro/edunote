@@ -46,12 +46,12 @@ describe('랜딩페이지 버전·새 기능 알림', () => {
     expect(landingPage.querySelector('#downloadMeta')?.textContent).toContain(`edunote_${version}_portable.exe`);
   });
 
-  it('히어로 배지와 새 기능 섹션으로 v1.35.1 새 기능을 알린다', () => {
+  it('히어로 배지와 새 기능 섹션으로 v1.36.0 새 기능을 알린다', () => {
     expect(landingPage.querySelector<HTMLAnchorElement>('#whatsNewBadge')?.getAttribute('href')).toBe('#whats-new');
     const titles = Array.from(landingPage.querySelectorAll('#whats-new .feature-card h3')).map(h => h.textContent?.trim());
-    expect(titles).toEqual(['생기부 오류 점검', '파일은 내 컴퓨터에서만', '2026학년도 기재요령 반영', '문항 점검']);
-    expect(landingPage.querySelector('#whatsNewBadge')?.textContent).toContain('v1.35.1');
-    expect(landingPage.querySelector('#whats-new-title')?.textContent).toContain('v1.35.1');
+    expect(titles).toEqual(['생기부 오류 점검', '파일은 내 컴퓨터에서만', '2026학년도 기재요령 반영', '원문에서 오류 보기']);
+    expect(landingPage.querySelector('#whatsNewBadge')?.textContent).toContain('v1.36.0');
+    expect(landingPage.querySelector('#whats-new-title')?.textContent).toContain('v1.36.0');
   });
 });
 
