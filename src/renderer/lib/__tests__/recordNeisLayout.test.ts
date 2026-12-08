@@ -1,0 +1,125 @@
+// 나이스 학교생활기록부Ⅱ PDF를 글로 뽑은 모양(여러 쪽·여러 학생·쪽마다 꼬리말)으로 파서를 확인한다.
+import { describe, expect, it } from 'vitest';
+import { parseRecordText } from '../recordParse';
+import { checkRecords } from '../recordCheck';
+import { buildAiPayload } from '../recordAiPayload';
+import { SchoolLevel } from '../../types';
+
+const student = (name: string, no: string, teacher1: string, teacher2: string, opinion: string[]) => [
+  // 1쪽
+  '학교생활세부사항기록부(학교생활기록부Ⅱ)',
+  '졸업 대장 번호',
+  '구분 반 번호 담임성명',
+  `1 1 ${no} ${teacher1}`,
+  `2 1 ${no} ${teacher2}`,
+  '1. 인적·학적사항',
+  `학생정보 성명 : ${name} 성별 : 여`,
+  '주소 : 울산광역시 북구 어딘가로 12',
+  '2. 출결상황',
+  '학년 수업일수 결석일수 지각 조퇴 결과 특기사항',
+  '1 190 0 0 0 0 개근',
+  '3. 창의적 체험활동상황',
+  '학년 영역 시간 특기사항',
+  '1 자율활동 30 학급 규칙을 정하는 회의에서 의견을 차분하게 말함.',
+  '동아리활동 34 독서 동아리에서 책을 읽고 느낀 점을 발표함.',
+  '진로활동 20 여러 직업을 조사하고 자신의 흥미를 탐색함.',
+  `학성초등학교 2026년12월08일 1 / 2 반 1 번호 ${no} 성명 ${name} 학성초등학교/2026.12.08 10:57/172.25.***.16/송동석`,
+  // 2쪽
+  '4. 교과학습발달상황',
+  '학년 과목 교과학습발달상황',
+  '1 국어 글을 읽고 중심 생각을 찾아 정리함.',
+  '수학 덧셈과 뺄셈의 원리를 이해하고 문제를 해결함.',
+  '5. 행동특성 및 종합의견',
+  '학년 행동특성 및 종합의견',
+  `1 ${opinion[0]}`,
+  ...opinion.slice(1),
+  `학성초등학교 2026년12월08일 2 / 2 반 1 번호 ${no} 성명 ${name} 학성초등학교/2026.12.08 10:57/172.25.***.16/송동석`,
+];
+
+const text = [
+  ...student('김로아', '1', '이경숙', '송동석', ['친구의 이야기를 끝까지 듣고 자신의 생각을', '차분하게 말함. 맡은 일을 끝까지 해냄.']),
+  ...student('박하늘', '2', '이경숙', '송동석', ['모둠 활동에서 친구들을 도우며 협력함.']),
+].join('\n');
+
+describe('나이스 생기부 PDF 모양', () => {
+  const parsed = parseRecordText(text);
+  const byStudent = (name: string) => parsed.entries.filter(e => e.student === name);
+
+  it('여러 쪽·여러 학생을 모두 학생별로 나눈다', () => {
+    expect(new Set(parsed.entries.map(e => e.student))).toEqual(new Set(['김로아', '박하늘']));
+    for (const name of ['김로아', '박하늘']) {
+      const areas = byStudent(name).map(e => e.area);
+      expect(areas).toEqual(expect.arrayContaining(['자율활동 (1학년)', '동아리활동 (1학년)', '진로활동 (1학년)', '국어 (1학년)', '수학 (1학년)', '행동특성 및 종합의견 (1학년)']));
+    }
+  });
+
+  it('행발이 있으면 비어 있다고 하지 않고, 쪽이 넘어가도 한 글로 잇는다', () => {
+    const opinions = byStudent('김로아').filter(e => e.kind === 'opinion');
+    expect(opinions).toHaveLength(1);
+    expect(opinions[0].text.replace(/\s+/g, ' ')).toBe('친구의 이야기를 끝까지 듣고 자신의 생각을 차분하게 말함. 맡은 일을 끝까지 해냄.');
+    const issues = checkRecords(parsed.entries, { level: SchoolLevel.ELEMENTARY });
+    expect(issues.some(i => /비어 있습니다/.test(i.message))).toBe(false);
+  });
+
+  it('담임 표·졸업대장번호·문서 제목·꼬리말은 본문에 남지 않는다', () => {
+    const all = parsed.entries.map(e => `${e.area} ${e.text}`).join('\n');
+    for (const w of ['이경숙', '송동석', '담임', '졸업', '학교생활세부사항기록부', '172.25', '학성초등학교', '울산']) expect(all).not.toContain(w);
+    expect(parsed.entries.some(e => e.kind === 'other' && e.area === '본문')).toBe(false);
+    expect(parsed.personalNames).toEqual(expect.arrayContaining(['이경숙', '송동석']));
+  });
+
+  it('AI로 보내는 글에도 담임·학교·학생 이름이 없다', () => {
+    const payload = buildAiPayload(parsed.entries, { personalNames: parsed.personalNames });
+    const sent = JSON.stringify(payload.chunks);
+    for (const w of ['이경숙', '송동석', '김로아', '박하늘', '학성초등학교', '172.25']) expect(sent).not.toContain(w);
+  });
+
+  it('행발이 정말 비었으면 알려 준다', () => {
+    const empty = parseRecordText(text.replace('1 모둠 활동에서 친구들을 도우며 협력함.', ''));
+    const issues = checkRecords(empty.entries, { level: SchoolLevel.ELEMENTARY });
+    const flagged = issues.filter(i => /행동특성 및 종합의견이 비어/.test(i.message)).map(i => empty.entries.find(e => e.id === i.entryId)?.student);
+    expect(flagged).toEqual(['박하늘']);
+  });
+
+  it('담임 표 머리글과 행이 한 줄로 붙어 나와도 담임 이름을 뺀다', () => {
+    const one = parseRecordText('1 김로아\n학교생활세부사항기록부(학교생활기록부Ⅱ) 졸업 대장 번호 구분 반 번호 담임성명 1 1 1 이경숙 2 1 1 송동석\n행동특성 및 종합의견\n성실함.');
+    expect(one.entries.map(e => e.text).join(' ')).not.toMatch(/이경숙|송동석/);
+    expect(one.personalNames).toEqual(expect.arrayContaining(['이경숙', '송동석']));
+  });
+});
+
+describe('표 칸 글자가 칸 가운데에 찍힌 PDF', () => {
+  it('학년 표시가 글 중간에 나와도 학년별로 바르게 나눈다', () => {
+    const parsed = parseRecordText([
+      '1 김로아',
+      '5. 행동특성 및 종합의견',
+      '학년 행동특성 및 종합의견',
+      '친구의 이야기를 끝까지 듣고',
+      '1 자신의 생각을 차분하게 말함.',
+      '맡은 일을 끝까지 해냄.',
+      '모둠 활동에서 친구를',
+      '2 도우며 협력함.',
+      '규칙을 잘 지킴.',
+    ].join('\n'));
+    const opinions = parsed.entries.filter(e => e.kind === 'opinion').map(e => [e.area, e.text.replace(/\s+/g, ' ')]);
+    expect(opinions).toEqual([
+      ['행동특성 및 종합의견 (1학년)', '친구의 이야기를 끝까지 듣고 자신의 생각을 차분하게 말함. 맡은 일을 끝까지 해냄.'],
+      ['행동특성 및 종합의견 (2학년)', '모둠 활동에서 친구를 도우며 협력함. 규칙을 잘 지킴.'],
+    ]);
+  });
+
+  it('창체 영역 이름이 글 중간에 나와도 영역별로 나눈다', () => {
+    const parsed = parseRecordText([
+      '1 김로아',
+      '3. 창의적 체험활동상황',
+      '학년 영역 시간 특기사항',
+      '1 자율활동 30 학급 회의에서 의견을 말함.',
+      '독서 동아리에서 책을',
+      '동아리활동 34 읽고 느낀 점을 발표함.',
+    ].join('\n'));
+    expect(parsed.entries.map(e => [e.area, e.text.replace(/\s+/g, ' ')])).toEqual([
+      ['자율활동 (1학년)', '학급 회의에서 의견을 말함.'],
+      ['동아리활동 (1학년)', '독서 동아리에서 책을 읽고 느낀 점을 발표함.'],
+    ]);
+  });
+});
