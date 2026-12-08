@@ -374,7 +374,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               파일 선택
             </button>
             <input ref={fileInputRef} type="file" multiple accept={RECORD_FILE_ACCEPT} className="hidden" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
-            <p className="mt-2 text-xs text-[#A8A29E]">PDF · 엑셀(xlsx) · CSV · TXT · HWPX, 최대 10개. 나이스 종합일람표는 엑셀로 내려받으면 가장 정확합니다.</p>
+            <p className="mt-2 text-xs text-[#A8A29E]">PDF · 엑셀(xlsx) · CSV · TXT · HWPX, 최대 10개.</p>
+            <p className="mt-1 text-xs font-semibold text-violet-700 dark:text-violet-300">나이스에서 출력한 PDF로 올리기를 권장합니다. 출력한 쪽 모양 그대로 오류 위치를 표시합니다.</p>
           </div>
           {files.length > 0 && (
             <ul className="flex flex-wrap gap-2">

@@ -150,3 +150,40 @@ describe('원문 위치', () => {
     expect(rangesInSource(second, 0, second.text.length).map(r => r.line)).toEqual([5, 6]);
   });
 });
+
+describe('쪽을 넘어가며 이어지는 문장', () => {
+  const foot = (p: string) => `학성초등학교 2026년12월08일 ${p} / 2 반 1 번호 1 성명 김로아 학성초등학교/2026.12.08 10:57/172.25.***.16/송동석`;
+  const build = (nextPage: string[]) => ['3. 창의적 체험활동상황', '학년 창의적 체험활동상황', '영역 특기사항',
+    '공동체에 적극 참여하는 태도가 돋보임.',
+    '1 자율·자치활동 ((1-3학년) 텃밭키친) 위생 수칙을 지키며 재료를 손질함.',
+    '자신의 학교생활과 놀이 경험을 돌아보며 강점을 찾아 정리하고, 이를 바탕으로', foot('1'),
+    '학년 창의적 체험활동상황', '영역 특기사항', ...nextPage, foot('2')].join('\n');
+  const continued = '앞으로 하고 싶은 일을 그림과 글로 구체화하는 진로 탐색 태도가 돋보임.';
+  const layouts: Record<string, string[]> = {
+    '다음 영역 이름과 한 줄': [`동아리활동 ${continued}`, '진로활동'],
+    '학년 숫자와 한 줄': [`1 ${continued}`, '동아리활동', '진로활동'],
+    '학년·영역과 한 줄': [`1 동아리활동 ${continued}`, '진로활동'],
+    '영역 이름 다음 줄': ['동아리활동', `1 ${continued}`, '진로활동'],
+  };
+  for (const [name, nextPage] of Object.entries(layouts)) {
+    it(`${name}: 앞 쪽 문장에 이어 붙이고 끊긴 문장으로 알리지 않는다`, () => {
+      const source = build(nextPage);
+      const parsed = parseRecordText(source);
+      const autonomy = parsed.entries.find(e => e.kind === 'autonomy')!;
+      expect(autonomy.text.replace(/\s+/g, ' ')).toBe(`공동체에 적극 참여하는 태도가 돋보임. ((1-3학년) 텃밭키친) 위생 수칙을 지키며 재료를 손질함. 자신의 학교생활과 놀이 경험을 돌아보며 강점을 찾아 정리하고, 이를 바탕으로 ${continued}`);
+      expect(parsed.entries.find(e => e.kind === 'club')?.text).toBe('');
+      const issues = checkRecords(parsed.entries, { level: SchoolLevel.ELEMENTARY });
+      expect(issues.filter(i => i.category === '누락' && i.entryId === autonomy.id)).toEqual([]);
+      const lines = splitSourceLines(source);
+      for (const seg of autonomy.segments ?? []) {
+        expect(lines[seg.line].slice(seg.lineOffset, seg.lineOffset + seg.length)).toBe(autonomy.text.slice(seg.textOffset, seg.textOffset + seg.length));
+      }
+    });
+  }
+
+  it('쪽이 바뀌지 않았는데 문장이 끊겼으면 그대로 알린다', () => {
+    const parsed = parseRecordText(['1 김로아', '행동특성 및 종합의견', '친구를 잘 도우며 이를 바탕으로'].join('\n'));
+    const issues = checkRecords(parsed.entries, { level: SchoolLevel.ELEMENTARY });
+    expect(issues.some(i => /중간에 끊긴/.test(i.message))).toBe(true);
+  });
+});

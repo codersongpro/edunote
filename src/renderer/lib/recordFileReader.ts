@@ -72,7 +72,7 @@ async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; page
       page.cleanup();
     }
     if (allLines.map(l => l.text).join('').replace(/\s/g, '').length < 20) {
-      throw new RecordFileError('PDF에서 글자를 읽지 못했습니다. 스캔한 이미지 PDF는 읽을 수 없습니다. 나이스에서 내려받은 PDF나 엑셀 파일을 올려 주세요.');
+      throw new RecordFileError('PDF에서 글자를 읽지 못했습니다. 스캔한 이미지 PDF는 읽을 수 없습니다. 나이스에서 출력해 저장한 PDF를 올려 주세요.');
     }
     return { lines: allLines, pages, data };
   } finally {
