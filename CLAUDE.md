@@ -26,3 +26,10 @@
 ### 예외
 - 고유명사, 제품·메뉴 이름, 직접 인용, 법적 고지(LICENSE·EULA)의 조문은 그대로 둔다.
 - 버튼·라벨처럼 짧은 UI 문구의 이모지·명사형 종결은 UI 관례이므로 유지한다.
+
+## 릴리즈 규칙
+
+- 릴리즈할 때는 항상 웹버전도 함께 업데이트한다. 데스크톱 앱만 따로 릴리즈하지 않는다.
+- 순서: 버전 올리기(`package.json`, `docs/index.html` 다운로드 링크·버전 표시, `RELEASE_NOTES.md`) → PR CI 통과 → 메인 스쿼시 머지 → `release-win.yml`을 `version` 입력으로 실행.
+- `release-win.yml`의 `release`(exe·GitHub Release)와 `publish-web`(`web-production` 브랜치 이동) 작업이 모두 성공하고, `web-production`이 메인 커밋과 같으며 Vercel Production 배포가 성공했는지 확인한 뒤 완료를 알린다.
+- 메인 머지만으로는 웹 프로덕션에 반영되지 않는다(Vercel 미리보기만 만들어진다).
