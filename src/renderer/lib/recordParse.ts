@@ -7,8 +7,9 @@
 
 import type { Cell } from './classAssignment/xlsx';
 import type { RecordAreaKind } from './recordGuidelines';
+import type { EntrySourceRef, RecordSource, SourceSegment } from './recordSource';
 
-export interface RecordEntry {
+export interface RecordEntry extends EntrySourceRef {
   id: string;
   /** 학생 이름. 찾지 못하면 '(이름 없음)' */
   student: string;
@@ -30,6 +31,13 @@ export interface ParsedRecords {
   excludedFields?: number;
   /** 인적사항에서 찾은 담임·보호자 이름. 점검하지 않고 AI로 보낼 때 가리는 데만 쓴다 */
   personalNames?: string[];
+  /** 올린 원문(오류 위치 미리보기용, 메모리에만 둔다) */
+  sources?: RecordSource[];
+}
+
+/** 글을 파서와 같은 방식으로 줄로 나눈다(원문 미리보기의 줄 번호와 맞추기 위함). */
+export function splitSourceLines(text: string): string[] {
+  return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim());
 }
 
 export const UNKNOWN_STUDENT = '(이름 없음)';
@@ -304,7 +312,7 @@ function looksLikeTitle(text: string): boolean {
 
 export function parseRecordText(text: string, rosterNames: string[] = []): ParsedRecords {
   const roster = new Set(rosterNames.filter(n => NAME_RE.test(n)));
-  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim());
+  const lines = splitSourceLines(text);
   // 짧은 줄이 여러 번 반복되면 머리말·꼬리말로 본다(마침표로 끝나는 문장은 학생 간 중복 점검을 위해 남긴다).
   const counts = new Map<string, number>();
   for (const t of lines) { if (t && t.length < 40 && !/[.]$/.test(t)) counts.set(t, (counts.get(t) ?? 0) + 1); }
@@ -341,6 +349,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   let grade = '';
   const sectionEntries = new Set<RecordEntry>();
   let excludedFields = 0;
+  let lineIdx = 0;
   const personalNames = new Set<string>();
 
   const setStudent = (name: string, no: string) => {
@@ -364,24 +373,48 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       if (!asSection) sectionEntries.delete(prev);
       return;
     }
-    current = { id: nextId(), student, number, area, kind, text: '', fromTable: false };
+    current = { id: nextId(), student, number, area, kind, text: '', fromTable: false, segments: [], headingLine: lineIdx };
     entries.push(current);
     if (asSection) sectionEntries.add(current);
   };
-  const append = (line: string) => {
+  // 글 조각을 붙이며 원문 위치(lineIdx 줄의 offset 글자부터)를 함께 적는다.
+  const append = (part: string, offset = lines[lineIdx].length - part.length) => {
     if (!current) startEntry('본문');
     const entry = current as unknown as RecordEntry;
-    entry.text = entry.text ? `${entry.text}\n${line}` : line;
+    const at = entry.text ? entry.text.length + 1 : 0;
+    entry.text = entry.text ? `${entry.text}\n${part}` : part;
+    entry.segments!.push({ line: lineIdx, lineOffset: offset, textOffset: at, length: part.length });
+  };
+  const appendTail = (tail: { text: string; segments: SourceSegment[] }) => {
+    if (!tail.text) return;
+    if (!current) startEntry('본문');
+    const entry = current as unknown as RecordEntry;
+    const at = entry.text ? entry.text.length + 1 : 0;
+    entry.text = entry.text ? `${entry.text}\n${tail.text}` : tail.text;
+    for (const seg of tail.segments) entry.segments!.push({ ...seg, textOffset: seg.textOffset + at });
   };
   // 표의 학년·영역 칸 글자는 칸 세로 가운데에 찍혀 내용 중간에 나올 수 있다.
   // 앞 항목이 문장 중간에서 끝났으면, 마지막 마침표 뒤의 글은 새 항목의 앞부분으로 옮긴다.
-  const takeTail = (): string => {
+  const takeTail = (): { text: string; segments: SourceSegment[] } => {
+    const none = { text: '', segments: [] };
     const prev = current as RecordEntry | null;
-    if (!prev || !prev.text || prev.student !== student || /[.。]\s*$/.test(prev.text)) return '';
+    if (!prev || !prev.text || prev.student !== student || /[.。]\s*$/.test(prev.text)) return none;
     const m = prev.text.match(/^([\s\S]*[.。])\s+([\s\S]+)$/);
-    if (!m) return '';
+    if (!m) return none;
+    const cut = m[1].length;
+    const resume = prev.text.length - m[2].length;
+    const keep: SourceSegment[] = [];
+    const moved: SourceSegment[] = [];
+    for (const seg of prev.segments ?? []) {
+      const end = seg.textOffset + seg.length;
+      if (end <= cut) { keep.push(seg); continue; }
+      if (seg.textOffset < cut) keep.push({ ...seg, length: cut - seg.textOffset });
+      const from = Math.max(seg.textOffset, resume);
+      if (from < end) moved.push({ line: seg.line, lineOffset: seg.lineOffset + (from - seg.textOffset), textOffset: from - resume, length: end - from });
+    }
     prev.text = m[1];
-    return m[2];
+    prev.segments = keep;
+    return { text: m[2], segments: moved };
   };
   const withGrade = (area: string, g: string) => (g ? `${area} (${g}학년)` : area);
   const excludeTeacher = (name?: string) => {
@@ -391,6 +424,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    lineIdx = i;
     if (!line || isNoiseLine(line)) continue;
     // 머리말·꼬리말(학교명·출력일·쪽수·반 번호 성명·출력자 IP)은 점검하지 않는다. 학생 표시는 학생 나누기에만 쓴다.
     const footer = footers[i];
@@ -449,7 +483,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       const area = row[2].replace(/\s+/g, ' ').trim();
       const tail = takeTail();
       startEntry(withGrade(area, grade), creativeRow ? classifyArea(area) : 'subject');
-      if (tail) append(tail);
+      appendTail(tail);
       if (row[3]) append(row[3]);
       continue;
     }
@@ -480,7 +514,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       if (entry.text && entry.area !== baseArea) {
         const tail = takeTail();
         startEntry(withGrade(baseArea, grade), entry.kind);
-        if (tail) append(tail);
+        appendTail(tail);
       } else entry.area = withGrade(baseArea, grade);
       append(gradeRow[2]);
       continue;
@@ -490,7 +524,11 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
 
   // PDF는 칸 너비에서 줄이 끊기므로 문장 중간의 줄바꿈은 띄어쓰기로 잇는다.
   for (const entry of entries) {
-    entry.text = entry.text.replace(/([^.\n])\n(?=\S)/g, '$1 ').trim();
+    // 글자 수가 그대로인 바꾸기라 원문 위치는 유지된다. 앞 공백을 지우면 그만큼 위치를 당긴다.
+    const joined = entry.text.replace(/([^.\n])\n(?=\S)/g, '$1 ');
+    const lead = joined.length - joined.trimStart().length;
+    entry.text = joined.trim();
+    if (lead > 0) entry.segments = (entry.segments ?? []).map(seg => ({ ...seg, textOffset: seg.textOffset - lead }));
   }
   // 내용 없는 목차 제목(창의적 체험활동상황 등)은 아래 행이 항목이 되므로 뺀다.
   const kept = entries.filter(e => e.text || (e.kind !== 'other' && !sectionEntries.has(e)));
@@ -531,6 +569,7 @@ export function mergeParsed(parts: ParsedRecords[]): ParsedRecords {
     warnings: parts.flatMap(p => p.warnings),
     excludedFields: parts.reduce((n, p) => n + (p.excludedFields ?? 0), 0),
     personalNames: [...new Set(parts.flatMap(p => p.personalNames ?? []))],
+    sources: parts.flatMap(p => p.sources ?? []),
   };
 }
 

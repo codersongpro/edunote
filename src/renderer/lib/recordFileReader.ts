@@ -3,8 +3,10 @@
 
 import { readXlsx } from './classAssignment/xlsx';
 import { extractHwpxTextDocument } from './hwpx-parser';
-import { parseCsv, parseRecordTable, parseRecordText, mergeParsed } from './recordParse';
+import { parseCsv, parseRecordTable, parseRecordText, mergeParsed, splitSourceLines } from './recordParse';
 import type { ParsedRecords } from './recordParse';
+import { joinPdfLine, nextSourceId } from './recordSource';
+import type { PdfPageInfo, RecordSource, SourceLine } from './recordSource';
 
 export const RECORD_FILE_ACCEPT = '.pdf,.xlsx,.csv,.txt,.hwpx';
 export const RECORD_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -17,38 +19,82 @@ function ext(name: string): string {
 }
 
 // 같은 줄에 놓인 글자 조각을 위치(y)로 묶어 원래 줄을 되살린다.
-async function readPdfText(buffer: ArrayBuffer): Promise<string> {
+// 오류 위치를 원문 쪽 위에 그리려고 글자 조각의 상자(쪽 크기 대비 비율)와 PDF 바이트 사본을 함께 돌려준다.
+/** 앱에 들어 있는 pdf.js를 불러온다(외부에서 받지 않음). */
+export async function loadPdfjs() {
   const pdfjs = await import('pdfjs-dist');
   const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  return pdfjs;
+}
+
+async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; pages: PdfPageInfo[]; data: Uint8Array }> {
+  const pdfjs = await loadPdfjs();
+  const data = new Uint8Array(buffer.slice(0)); // pdf.js가 넘겨받은 버퍼를 비우므로 미리보기용 사본을 둔다
   const task = pdfjs.getDocument({ data: new Uint8Array(buffer), disableFontFace: true, useSystemFonts: false });
   const doc = await task.promise;
   try {
     if (doc.numPages > MAX_PDF_PAGES) throw new RecordFileError(`PDF가 너무 깁니다(${doc.numPages}쪽). ${MAX_PDF_PAGES}쪽 이하로 나눠 올려 주세요.`);
-    const pages: string[] = [];
+    const allLines: SourceLine[] = [];
+    const pages: PdfPageInfo[] = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
+      const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
-      const lines: Array<{ y: number; parts: Array<{ x: number; s: string }> }> = [];
+      const items: PdfPageInfo['items'] = [];
+      const lines: Array<{ y: number; parts: Array<{ x: number; s: string; item: number }> }> = [];
       for (const item of content.items) {
         if (!('str' in item) || !item.str) continue;
-        const [, , , , x, y] = item.transform as number[];
+        const t = item.transform as number[];
+        const [, , , , x, y] = t;
+        const h = item.height || Math.hypot(t[2], t[3]) || 10;
+        const [x1, y1] = viewport.convertToViewportPoint(x, y - h * 0.2);
+        const [x2, y2] = viewport.convertToViewportPoint(x + (item.width || 0), y + h);
+        const index = items.length;
+        items.push({
+          left: Math.min(x1, x2) / viewport.width,
+          top: Math.min(y1, y2) / viewport.height,
+          width: Math.abs(x2 - x1) / viewport.width,
+          height: Math.abs(y2 - y1) / viewport.height,
+          length: item.str.replace(/\s+/g, ' ').length,
+          text: item.str.replace(/\s+/g, ' '),
+        });
         let line = lines.find(l => Math.abs(l.y - y) < 2.5);
         if (!line) { line = { y, parts: [] }; lines.push(line); }
-        line.parts.push({ x, s: item.str });
+        line.parts.push({ x, s: item.str, item: index });
       }
       lines.sort((a, b) => b.y - a.y);
-      pages.push(lines.map(l => l.parts.sort((a, b) => a.x - b.x).map(part => part.s).join(' ').replace(/\s+/g, ' ').trim()).join('\n'));
+      for (const l of lines) {
+        const joined = joinPdfLine(l.parts.sort((a, b) => a.x - b.x));
+        allLines.push({ text: joined.text, page: p - 1, itemOf: joined.itemOf, posOf: joined.posOf });
+      }
+      pages.push({ width: viewport.width, height: viewport.height, items });
       page.cleanup();
     }
-    const text = pages.join('\n');
-    if (text.replace(/\s/g, '').length < 20) {
+    if (allLines.map(l => l.text).join('').replace(/\s/g, '').length < 20) {
       throw new RecordFileError('PDF에서 글자를 읽지 못했습니다. 스캔한 이미지 PDF는 읽을 수 없습니다. 나이스에서 내려받은 PDF나 엑셀 파일을 올려 주세요.');
     }
-    return text;
+    return { lines: allLines, pages, data };
   } finally {
     await task.destroy();
   }
+}
+
+/** 글(붙여넣기·TXT·HWPX)을 점검하고 원문 줄을 함께 붙인다. */
+export function parseTextWithSource(text: string, fileName: string, rosterNames: string[] = []): ParsedRecords {
+  const parsed = parseRecordText(text, rosterNames);
+  const source: RecordSource = { id: nextSourceId(), fileName, kind: 'text', lines: splitSourceLines(text).map(t => ({ text: t })) };
+  return { ...parsed, entries: parsed.entries.map(e => ({ ...e, sourceId: source.id })), sources: [source] };
+}
+
+// 표는 칸 하나가 항목 하나이므로 칸 글을 원문 줄로 쓴다.
+function attachTableSource(parsed: ParsedRecords, fileName: string): ParsedRecords {
+  const source: RecordSource = { id: nextSourceId(), fileName, kind: 'table', lines: [] };
+  const entries = parsed.entries.map((e, k) => {
+    source.lines.push({ text: e.text, label: `${e.number ? `${e.number}번 ` : ''}${e.student} · ${e.area}` });
+    return { ...e, sourceId: source.id, segments: e.text ? [{ line: k, lineOffset: 0, textOffset: 0, length: e.text.length }] : [], headingLine: k };
+  });
+  return { ...parsed, entries, sources: [source] };
 }
 
 async function decodeText(buffer: ArrayBuffer): Promise<string> {
@@ -66,20 +112,28 @@ export async function readRecordFile(file: File, rosterNames: string[] = []): Pr
 
   if (kind === 'xlsx') {
     const sheets = await readXlsx(buffer);
-    const parts = sheets.map(s => parseRecordTable(s.rows)).filter((p): p is ParsedRecords => !!p && p.entries.length > 0);
+    const parts = sheets
+      .map(s => ({ sheet: s.name, parsed: parseRecordTable(s.rows) }))
+      .filter((p): p is { sheet: string; parsed: ParsedRecords } => !!p.parsed && p.parsed.entries.length > 0)
+      .map(p => attachTableSource(p.parsed, sheets.length > 1 ? `${file.name} (${p.sheet})` : file.name));
     if (parts.length === 0) throw new RecordFileError(`${file.name}: '성명' 또는 '이름' 머리글이 있는 시트를 찾지 못했습니다.`);
     return withName(mergeParsed(parts));
   }
   if (kind === 'csv') {
     const text = await decodeText(buffer);
     const table = parseRecordTable(parseCsv(text));
-    return withName(table && table.entries.length > 0 ? table : parseRecordText(text, rosterNames));
+    return withName(table && table.entries.length > 0 ? attachTableSource(table, file.name) : parseTextWithSource(text, file.name, rosterNames));
   }
-  if (kind === 'txt') return withName(parseRecordText(await decodeText(buffer), rosterNames));
-  if (kind === 'pdf') return withName(parseRecordText(await readPdfText(buffer), rosterNames));
+  if (kind === 'txt') return withName(parseTextWithSource(await decodeText(buffer), file.name, rosterNames));
+  if (kind === 'pdf') {
+    const pdf = await readPdf(buffer);
+    const parsed = parseRecordText(pdf.lines.map(l => l.text).join('\n'), rosterNames);
+    const source: RecordSource = { id: nextSourceId(), fileName: file.name, kind: 'pdf', lines: pdf.lines, pdf: { data: pdf.data, pages: pdf.pages } };
+    return withName({ ...parsed, entries: parsed.entries.map(e => ({ ...e, sourceId: source.id })), sources: [source] });
+  }
   if (kind === 'hwpx') {
     const { nodes } = await extractHwpxTextDocument(file);
-    return withName(parseRecordText(nodes.join('\n'), rosterNames));
+    return withName(parseTextWithSource(nodes.join('\n'), file.name, rosterNames));
   }
   if (kind === 'hwp' || kind === 'xls') throw new RecordFileError(`${file.name}: ${kind === 'hwp' ? '한글(.hwp)은 .hwpx나 PDF로' : '예전 엑셀(.xls)은 .xlsx로'} 다시 저장해 올려 주세요.`);
   throw new RecordFileError(`${file.name}: 지원하지 않는 형식입니다(PDF, 엑셀 xlsx, CSV, TXT, HWPX).`);
