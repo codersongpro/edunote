@@ -326,6 +326,10 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   // 1) 쪽마다 찍힌 머리말·꼬리말의 학생 표시로 각 줄의 주인을 정한다.
   //    내용보다 먼저 나오면 머리말(뒤 내용의 학생), 내용 뒤에 나오면 꼬리말(앞 내용의 학생)이다.
   const footers = lines.map(l => (l && !isNoiseLine(l) ? parsePageFooter(l) : null));
+  // 줄 i 앞까지 나온 머리말·꼬리말 수(두 줄 사이에 쪽이 바뀌었는지 보는 데 쓴다)
+  const footerCount: number[] = [];
+  footers.reduce((n, f, i) => { footerCount[i] = n; return n + (f ? 1 : 0); }, 0);
+  const pageBreakBetween = (a: number, b: number) => b > a && footerCount[b] - footerCount[a + 1 < lines.length ? a + 1 : a] > 0;
   const hasStudentLines = lines.some((l, i) => l && !footers[i] && !!matchStudentLine(l));
   const markerAt = footers.map((f, i) => (f?.student ? i : -1)).filter(i => i >= 0);
   const firstContent = lines.findIndex((l, i) => l && !isNoiseLine(l) && !footers[i]);
@@ -366,8 +370,9 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
 
   const startEntry = (area: string, kind: RecordAreaKind = classifyArea(area), asSection = false) => {
     const prev = current as RecordEntry | null;
-    // 제목만 있고 내용이 없는 항목(목차 제목 + 표 머리글, 영역 제목 + 첫 행)은 새 항목으로 바꿔 쓴다.
-    if (prev && !prev.text && prev.student === student && (prev.kind === kind || sectionEntries.has(prev))) {
+    // 제목만 있고 내용이 없는 항목(영역 제목 + 첫 행)은 새 항목으로 바꿔 쓴다.
+    // 목차 제목(창의적 체험활동상황 등) 아래 첫 행 표시 앞에 나온 글은 칸 가운데 표시 때문에 먼저 나온 그 행의 글이다.
+    if (prev && prev.student === student && ((!prev.text && prev.kind === kind) || sectionEntries.has(prev))) {
       prev.area = area;
       prev.kind = kind;
       if (!asSection) sectionEntries.delete(prev);
@@ -398,7 +403,10 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   const takeTail = (): { text: string; segments: SourceSegment[] } => {
     const none = { text: '', segments: [] };
     const prev = current as RecordEntry | null;
-    if (!prev || !prev.text || prev.student !== student || /[.。]\s*$/.test(prev.text)) return none;
+    if (!prev || !prev.text || prev.student !== student || /[.。]\s*$/.test(prev.text) || sectionEntries.has(prev)) return none;
+    // 쪽이 바뀐 뒤라면 끊긴 문장은 다음 쪽에서 이어지는 것이므로 옮기지 않는다(아래 쪽 넘김 잇기에서 처리).
+    const lastLine = prev.segments?.[prev.segments.length - 1]?.line;
+    if (lastLine !== undefined && pageBreakBetween(lastLine, lineIdx)) return none;
     const m = prev.text.match(/^([\s\S]*[.。])\s+([\s\S]+)$/);
     if (!m) return none;
     const cut = m[1].length;
@@ -506,6 +514,12 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
     }
     // 학년마다 한 행인 표(행발 등): "1 …", "2 …"가 나오면 학년별 항목으로 나눈다.
     const gradeRow = current && (current as RecordEntry).kind !== 'other' ? line.match(GRADE_ROW) : null;
+    // 쪽이 바뀌어 표가 다시 시작되거나 같은 학년의 다음 영역 행이면 학년 칸이 되풀이된다. 학년 숫자만 떼고 이어 쓴다.
+    const lastLine = (current as RecordEntry | null)?.segments?.slice(-1)[0]?.line;
+    if (gradeRow && current && grade && gradeRow[1] === grade && (!(current as RecordEntry).text || (lastLine !== undefined && pageBreakBetween(lastLine, i)))) {
+      append(gradeRow[2]);
+      continue;
+    }
     if (gradeRow && current && (!grade || Number(gradeRow[1]) > Number(grade))) {
       const entry = current as RecordEntry;
       grade = gradeRow[1];
@@ -520,6 +534,37 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       continue;
     }
     append(line);
+  }
+
+  // 쪽 넘김 잇기: 앞 항목이 문장 중간에서 끝나고 쪽이 바뀐 뒤 다음 항목이 시작되면,
+  // 다음 항목 첫 문장(첫 마침표까지)은 앞 문장의 뒷부분이다. 다음 쪽 표 머리글 뒤 첫 행으로 잘못 붙은 글을 되돌린다.
+  for (let k = 0; k < entries.length; k++) {
+    const a = entries[k];
+    if (!a.text || /[.。!?]["'”’)\]」]*\s*$/.test(a.text)) continue;
+    let j = k + 1;
+    while (j < entries.length && !entries[j].text && entries[j].student === a.student) j++;
+    const b = entries[j];
+    if (!b || b.student !== a.student || !b.text) continue;
+    const aLast = a.segments?.[a.segments.length - 1]?.line;
+    const bFirst = b.segments?.[0]?.line;
+    if (aLast === undefined || bFirst === undefined || !pageBreakBetween(aLast, bFirst)) continue;
+    const m = b.text.match(/^[\s\S]*?[.。](?=\s|$)/);
+    const cut = m ? m[0].length : b.text.length;
+    const rest = b.text.slice(cut);
+    const resume = cut + (rest.length - rest.trimStart().length);
+    const moved: SourceSegment[] = [];
+    const keep: SourceSegment[] = [];
+    for (const seg of b.segments ?? []) {
+      const end = seg.textOffset + seg.length;
+      if (seg.textOffset < cut) moved.push({ ...seg, length: Math.min(end, cut) - seg.textOffset });
+      const from = Math.max(seg.textOffset, resume);
+      if (from < end) keep.push({ line: seg.line, lineOffset: seg.lineOffset + (from - seg.textOffset), textOffset: from - resume, length: end - from });
+    }
+    const at = a.text.length + 1;
+    a.text = `${a.text}\n${b.text.slice(0, cut)}`;
+    a.segments = [...(a.segments ?? []), ...moved.map(seg => ({ ...seg, textOffset: seg.textOffset + at }))];
+    b.text = b.text.slice(resume);
+    b.segments = keep;
   }
 
   // PDF는 칸 너비에서 줄이 끊기므로 문장 중간의 줄바꿈은 띄어쓰기로 잇는다.
