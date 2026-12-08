@@ -85,6 +85,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const [ruleIssues, setRuleIssues] = React.useState<RecordIssue[]>([]);
   const [aiIssues, setAiIssues] = React.useState<RecordIssue[]>([]);
   const [rosterNames, setRosterNames] = React.useState<string[]>([]);
+  const [teacherName, setTeacherName] = React.useState('');
 
   const [hideNames, setHideNames] = React.useState(true);
   const [severityFilter, setSeverityFilter] = React.useState<Record<IssueSeverity, boolean>>({ error: true, warning: true, info: false });
@@ -136,7 +137,11 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     setAiIssues([]);
     setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
     try {
-      const { rosterNames: names } = await getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] }));
+      const [{ rosterNames: names }, teacher] = await Promise.all([
+        getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] })),
+        Promise.resolve(window.electronAPI.getConfig('teacherName')).catch(() => ''),
+      ]);
+      setTeacherName(typeof teacher === 'string' ? teacher : '');
       const parts: ParsedRecords[] = [];
       for (const file of files) parts.push(await readRecordFile(file, names));
       if (pasted.trim()) parts.push(parseRecordText(pasted, names));
@@ -193,7 +198,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   // ─── AI 정밀 점검 ───
-  const payload = React.useMemo(() => (aiOpen ? buildAiPayload(entries, rosterNames) : null), [aiOpen, entries, rosterNames]);
+  const payload = React.useMemo(
+    () => (aiOpen ? buildAiPayload(entries, { rosterNames, personalNames: parsed?.personalNames, teacherName }) : null),
+    [aiOpen, entries, rosterNames, parsed, teacherName],
+  );
 
   const runAi = async () => {
     if (!payload || !aiConsent) return;
@@ -364,6 +372,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <Stat label="확인 필요" value={summary.warning} tone="warning" />
                 <Stat label="참고" value={summary.info} tone="info" />
               </div>
+              {(parsed.excludedFields ?? 0) > 0 && (
+                <p className="flex gap-1.5 text-xs text-emerald-700 dark:text-emerald-300"><ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />인적사항과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소) {parsed.excludedFields}줄은 기록이 아니므로 점검하지 않고 AI로도 보내지 않습니다.</p>
+              )}
               {parsed.warnings.length > 0 && (
                 <ul className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
                   {parsed.warnings.map(w => <li key={w} className="flex gap-1.5"><Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />{w}</li>)}
@@ -474,8 +485,11 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
             <div className="overflow-y-auto px-5 py-4 space-y-3 text-sm text-[#57534E] dark:text-[#C4B8B0]">
               <p>규칙으로 찾기 어려운 돌려 쓴 금지 표현, 영역에 맞지 않는 내용, 어색한 문장을 AI(Google Gemini)가 한 번 더 봅니다. 설정한 API 키로 보내며, 이 경우에만 아래 내용이 외부로 나갑니다.</p>
               <ul className="list-disc pl-5 space-y-0.5 text-xs">
-                <li>학생 이름·번호·파일 이름은 보내지 않습니다. 본문에 나온 이름은 '학생1'처럼 바꿉니다.</li>
-                <li>주민등록번호·휴대전화 번호·주소로 보이는 글자는 가립니다.</li>
+                <li>생기부 기록 영역(행동특성 및 종합의견, 교과 세특, 창체 등)의 본문만 보냅니다.</li>
+                <li>인적사항(담임 성명·주소·생년월일 등)과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소)은 보내지 않습니다{(parsed?.excludedFields ?? 0) > 0 ? ` (파일에서 ${parsed?.excludedFields}줄을 뺐습니다)` : ''}.</li>
+                <li>학생 이름·번호·파일 이름은 보내지 않습니다. 본문에 나온 학생 이름은 '학생1'처럼, 학교명·담임·출력자 이름은 '○○○'로 바꿉니다.</li>
+                <li>주민등록번호·전화번호·주소·생년월일·IP 주소·전자우편으로 보이는 글자는 가립니다.</li>
+                {payload.excludedOther > 0 && <li>영역을 알 수 없는 글 {payload.excludedOther}개는 보내지 않습니다.</li>}
                 <li>보내는 양: 항목 {payload.chunks.reduce((n, c) => n + c.nodes.length, 0)}개, {payload.totalChars.toLocaleString()}자, {payload.chunks.length}번에 나눠 보냄{payload.skipped > 0 ? ` (항목이 많아 ${payload.skipped}개는 제외)` : ''}</li>
               </ul>
               <div>

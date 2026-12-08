@@ -26,6 +26,10 @@ export interface ParsedRecords {
   entries: RecordEntry[];
   format: 'table' | 'text';
   warnings: string[];
+  /** 점검·전송에서 뺀 인적사항(담임·주소·생년월일 등)과 출력 정보(IP·출력자) 줄·칸 수 */
+  excludedFields?: number;
+  /** 인적사항에서 찾은 담임·보호자 이름. 점검하지 않고 AI로 보낼 때 가리는 데만 쓴다 */
+  personalNames?: string[];
 }
 
 export const UNKNOWN_STUDENT = '(이름 없음)';
@@ -62,6 +66,71 @@ const nextId = () => `rec-${++seq}`;
 function cellText(cell: Cell | undefined): string {
   if (cell === null || cell === undefined) return '';
   return String(cell).replace(/\r\n?/g, '\n').trim();
+}
+
+// ─── 인적사항·출력 정보(점검 대상 아님) ─────────────────────────────
+// 생기부 기록 영역만 점검한다. 담임·주소·생년월일 같은 인적사항과 나이스 출력 정보(IP·출력자)는
+// 항목으로 만들지 않으므로 화면·규칙 점검·AI 정밀 점검 어디에도 쓰이지 않는다.
+
+const PERSONAL_LABELS = '담임(?:\\s*교사)?(?:\\s*(?:성명|이름|명))?|교사\\s*(?:성명|이름)|학교장|교장|(?:현\\s*)?주소|생년\\s*월일|생일|성별|보호자(?:\\s*(?:성명|이름|연락처))?|학부모|부모|아버지|어머니|연락처|(?:휴대\\s*)?전화(?:\\s*번호)?|휴대폰|주민(?:\\s*등록)?\\s*번호|학번|학교명|이메일|전자\\s*우편|사진|출력(?:자|일시|일자|일)|IP(?:\\s*주소)?|아이피(?:\\s*주소)?|접속\\s*IP';
+const PERSONAL_HEADER = new RegExp(`^(?:${PERSONAL_LABELS}|부|모)$`, 'i');
+// "담임 성명: 홍길동", "부: 홍판서", "출력자 IP : 10.***.***.12"은 쌍점이 있을 때만,
+// 기록 문장과 헷갈릴 일이 없는 항목("생년월일 2014.03.05.", "주소 서울시 …")은 쌍점 없이도 인적사항으로 본다.
+const STRICT_LABELS = '담임(?:\\s*교사)?\\s*(?:성명|이름)|생년\\s*월일|(?:현\\s*)?주소|주민(?:\\s*등록)?\\s*번호|출력(?:자|일시|일자)|보호자\\s*(?:성명|이름|연락처)|IP\\s*주소|접속\\s*IP';
+const PERSONAL_LINE = new RegExp(`^\\s*(?:(?:${PERSONAL_LABELS}|부|모)\\s*[:：|]|(?:${STRICT_LABELS})\\s+\\S)`, 'i');
+const PERSONAL_SECTION = /^(?:\d{1,2}\s*[.)]\s*)?(?:인적\s*[･·・]?\s*학적\s*사항|인적\s*사항|학적\s*사항|학생\s*정보|가족\s*(?:상황|사항)|보호자\s*정보)\s*$/;
+// 마스킹된 것까지 포함한 IP 주소(예: 10.***.***.12, 192.168.*.*)
+export const IP_ADDRESS_RE = /(?<![\d.])(?:\d{1,3}|\*{1,3})(?:\.(?:\d{1,3}|\*{1,3}|x{1,3}|X{1,3})){3}(?![\d.])/g;
+const hasIpAddress = (text: string) => new RegExp(IP_ADDRESS_RE.source).test(text) && /\*|IP|아이피|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/i.test(text);
+
+// 나이스 출력물의 머리말·꼬리말.
+// 예) "학성초등학교 2026년12월08일 2 / 2", "반 1 번호 1 성명 김로아", "학성초등학교/2026.12.08 10:57/172.25.***.16/송동석"
+// 한 줄로 붙어 나오기도 하므로 줄 안 어디에 있어도 찾는다.
+const PAGE_MARKER_RE = /(?:(\d{1,2})\s*학년\s*)?(\d{1,2})?\s*반\s*(\d{1,2})?\s*(?:번호|번)\s*(\d{1,3})?\s*성\s*명\s*[:：]?\s*([가-힣]{2,5})/;
+const PRINT_INFO_RE = /([가-힣A-Za-z0-9]*)\s*\/\s*\d{4}\s*[.-]\s*\d{1,2}\s*[.-]\s*\d{1,2}\.?\s*\d{1,2}:\d{2}(?::\d{2})?\s*\/[^/\n]*\/\s*([가-힣]{2,5})?/;
+const SCHOOL_DATE_RE = /[가-힣]+학교\s*\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일/;
+const SCHOOL_NAME_RE = /[가-힣]{2,}(?:초등|중|고등|특수|국제|외국어|과학|예술|체육|여자|남자)?학교/g;
+
+export interface PageFooter {
+  /** 꼬리말에 들어 있던 학생(번호·이름). 학생을 나누는 데만 쓴다 */
+  student?: { number: string; name: string };
+  /** 학교명·출력자처럼 가려야 할 이름 */
+  names: string[];
+}
+
+/** 머리말·꼬리말 줄이면 그 안의 정보를, 아니면 null을 돌려준다. */
+export function parsePageFooter(line: string): PageFooter | null {
+  const t = line.trim();
+  const marker = t.match(PAGE_MARKER_RE);
+  const print = t.match(PRINT_INFO_RE);
+  // 기록 문장(마침표로 끝나는 긴 줄)은 꼬리말로 보지 않는다. 본문 속 IP·학교명은 AI로 보낼 때 가린다.
+  const looksLikeSentence = /[가-힣][.。](?:\s|$)/.test(t) && !print && !marker;
+  const isFooter = !looksLikeSentence && (!!marker || !!print || SCHOOL_DATE_RE.test(t) || (hasIpAddress(t) && t.length <= 60));
+  if (!isFooter) return null;
+  const names = new Set<string>(t.match(SCHOOL_NAME_RE) ?? []);
+  if (print?.[2]) names.add(print[2]);
+  const ip = t.split('/').map(x => x.trim());
+  if (ip.length >= 3 && /^[가-힣]{2,5}$/.test(ip[ip.length - 1])) names.add(ip[ip.length - 1]);
+  return {
+    ...(marker ? { student: { number: marker[4] ?? marker[3] ?? '', name: marker[5] } } : {}),
+    names: [...names],
+  };
+}
+
+export function isPersonalLabel(label: string): boolean {
+  return PERSONAL_HEADER.test(label.replace(/\s+/g, ' ').trim()) || PERSONAL_HEADER.test(label.replace(/\s+/g, ''));
+}
+
+export function isPersonalLine(line: string): boolean {
+  const t = line.trim();
+  return PERSONAL_LINE.test(t) || (hasIpAddress(t) && t.length <= 60 && !/[가-힣][.。](?:\s|$)/.test(t));
+}
+
+// 담임·보호자 줄에서 이름처럼 보이는 낱말을 모은다(가리기 전용).
+function namesInPersonalLine(line: string): string[] {
+  if (!/담임|교사|교장|보호자|학부모|부모|아버지|어머니|^\s*[부모]\s*[:：]/.test(line)) return [];
+  const value = line.replace(/^[^:：|]*[:：|]/, ' ');
+  return (value.match(/[가-힣]{2,4}/g) ?? []).filter(w => !/^(?:담임|교사|성명|이름|보호자|학부모|아버지|어머니|선생님)$/.test(w));
 }
 
 // ─── 표(xlsx·csv) ───────────────────────────────────────────────
@@ -110,6 +179,19 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
   const body = rows.slice(headerRow + 1);
   const entries: RecordEntry[] = [];
   const warnings: string[] = [];
+  const personalCols = labels.map((l, i) => i !== nameCol && i !== numberCol && isPersonalLabel(l));
+  const personalNames = new Set<string>();
+  let excludedFields = 0;
+  for (const row of body) {
+    personalCols.forEach((on, c) => {
+      if (!on || !cellText(row[c])) return;
+      excludedFields++;
+      if (/담임|교사|교장|보호자|학부모|부모|아버지|어머니|^[부모]$/.test(labels[c])) {
+        for (const w of cellText(row[c]).match(/[가-힣]{2,4}/g) ?? []) personalNames.add(w);
+      }
+    });
+  }
+  const done = (): ParsedRecords => ({ entries, format: 'table', warnings, excludedFields, personalNames: [...personalNames] });
 
   // 세로형: 학생마다 여러 행(영역 열 + 내용 열). 병합된 이름 칸은 위 학생을 이어받는다.
   if (areaCol !== -1 && contentCol !== -1) {
@@ -121,25 +203,30 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
       const area = cellText(row[areaCol]);
       const text = cellText(row[contentCol]);
       if (!student || (!area && !text)) continue;
+      if (isPersonalLabel(area) || (!area && isPersonalLine(text))) {
+        excludedFields++;
+        for (const w of namesInPersonalLine(`${area}: ${text}`)) personalNames.add(w);
+        continue;
+      }
       const prev = entries[entries.length - 1];
       if (!area && prev && prev.student === student) { prev.text = [prev.text, text].filter(Boolean).join('\n'); continue; }
       entries.push({ id: nextId(), student, number, area: area || '본문', kind: classifyArea(area), text, fromTable: true });
     }
-    return { entries, format: 'table', warnings };
+    return done();
   }
 
   // 가로형: 학생 1명이 1행. 글이 긴 열과 영역 이름으로 보이는 열만 점검한다.
   const recordCols = labels
     .map((label, col) => ({ label, col }))
     .filter(({ label, col }) => {
-      if (col === nameCol || col === numberCol || !label || SKIP_HEADER.test(label.replace(/\s+/g, ''))) return false;
+      if (col === nameCol || col === numberCol || !label || personalCols[col] || SKIP_HEADER.test(label.replace(/\s+/g, ''))) return false;
       if (classifyArea(label) !== 'other') return true;
       const lengths = body.map(row => cellText(row[col]).length).filter(n => n > 0);
       return lengths.length > 0 && lengths.reduce((a, b) => a + b, 0) / lengths.length >= 20;
     });
   if (recordCols.length === 0) {
     warnings.push('기록이 들어 있는 열을 찾지 못했습니다. 머리글에 영역 이름(예: 행동특성 및 종합의견, 국어)이 있는지 확인해 주세요.');
-    return { entries, format: 'table', warnings };
+    return done();
   }
   let last: { student: string; byCol: Map<number, RecordEntry> } | null = null;
   for (const row of body) {
@@ -163,7 +250,7 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
     }
     last = { student: name, byCol };
   }
-  return { entries, format: 'table', warnings };
+  return done();
 }
 
 // ─── 글(PDF·붙여넣기·HWPX) ─────────────────────────────────────────
@@ -205,6 +292,19 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   let number = '';
   let current: RecordEntry | null = null;
   let foundStudent = false;
+  let inPersonalSection = false;
+  let excludedFields = 0;
+  const personalNames = new Set<string>();
+  // 꼬리말의 학생 표시 위치: 내용보다 먼저 나오면 머리말(뒤 내용의 학생), 내용 뒤에 나오면 꼬리말(앞 내용의 학생)
+  const markers: Array<{ at: number; name: string; number: string }> = [];
+  let hasStudentLines = false;
+  const setStudent = (name: string, no: string) => {
+    if (name !== student) current = null; // 같은 학생이면 쪽이 바뀌어도 글을 이어 붙인다
+    student = name;
+    number = no;
+    foundStudent = true;
+    inPersonalSection = false;
+  };
 
   const startEntry = (area: string) => {
     current = { id: nextId(), student, number, area, kind: classifyArea(area), text: '', fromTable: false };
@@ -219,24 +319,56 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   for (const raw of lines) {
     const line = raw.trim();
     if (!line || isNoiseLine(line)) continue;
+    // 머리말·꼬리말(학교명·출력일·쪽수·반 번호 성명·출력자 IP)은 점검하지 않는다. 학생 표시는 학생 나누기에만 쓴다.
+    const footer = parsePageFooter(line);
+    if (footer) {
+      excludedFields++;
+      for (const n of footer.names) personalNames.add(n);
+      if (footer.student) {
+        markers.push({ at: entries.length, name: footer.student.name, number: footer.student.number });
+        // 본문에 "1 홍길동" 같은 학생 줄이 있으면 그것으로 나누고, 꼬리말의 학생 표시는 쓰지 않는다.
+        if (!hasStudentLines) setStudent(footer.student.name, footer.student.number);
+      }
+      continue;
+    }
     // 영역 제목은 학생마다 되풀이되므로 반복 줄 걸러내기에서 뺀다.
     if ((counts.get(line) ?? 0) >= 3 && !matchAreaHeading(line)) continue;
+    // 인적사항·출력 정보는 점검하지 않는다(이름만 가리기용으로 모음).
+    if (PERSONAL_SECTION.test(line)) { inPersonalSection = true; current = null; excludedFields++; continue; }
+    if (isPersonalLine(line)) {
+      excludedFields++;
+      for (const w of namesInPersonalLine(line)) personalNames.add(w);
+      continue;
+    }
     const studentMatch = STUDENT_LINE.map(re => line.match(re)).find(Boolean)
       ?? (roster.has(line) ? ['', '', line] as unknown as RegExpMatchArray : null);
     if (studentMatch && NAME_RE.test(studentMatch[2] ?? '') && classifyArea(studentMatch[2]) === 'other') {
-      student = studentMatch[2];
-      number = studentMatch[1] ?? '';
-      current = null;
-      foundStudent = true;
+      hasStudentLines = true;
+      setStudent(studentMatch[2], studentMatch[1] ?? '');
       continue;
     }
     const heading = matchAreaHeading(line);
     if (heading) {
+      inPersonalSection = false;
       startEntry(heading.area);
       if (heading.rest) append(heading.rest);
       continue;
     }
+    if (inPersonalSection) {
+      excludedFields++;
+      for (const w of namesInPersonalLine(line)) personalNames.add(w);
+      continue;
+    }
     append(line);
+  }
+
+  // 첫 학생 표시보다 앞에 내용이 있으면 그 표시는 꼬리말이다. 각 내용을 바로 뒤 꼬리말의 학생으로 옮긴다.
+  if (!hasStudentLines && markers.length > 0 && markers[0].at > 0) {
+    entries.forEach((entry, i) => {
+      const owner = markers.find(m => m.at > i) ?? markers[markers.length - 1];
+      entry.student = owner.name;
+      entry.number = owner.number;
+    });
   }
 
   // PDF는 칸 너비에서 줄이 끊기므로 문장 중간의 줄바꿈은 띄어쓰기로 잇는다.
@@ -247,7 +379,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   const warnings: string[] = [];
   if (!foundStudent) warnings.push('학생 이름을 찾지 못해 모든 내용을 한 학생의 기록으로 보고 점검했습니다. 학생별로 나누려면 각 학생 기록 앞에 "1 홍길동"처럼 번호와 이름을 한 줄로 넣어 주세요.');
   if (!kept.some(e => e.kind !== 'other')) warnings.push('영역 이름(행동특성 및 종합의견, 국어, 자율·자치활동 등)을 찾지 못해 영역별 누락·글자수 점검은 건너뜁니다.');
-  return { entries: kept, format: 'text', warnings };
+  return { entries: kept, format: 'text', warnings, excludedFields, personalNames: [...personalNames] };
 }
 
 // CSV 한 덩어리를 2차원 배열로 나눈다(큰따옴표·줄바꿈이 든 칸 지원).
@@ -279,6 +411,8 @@ export function mergeParsed(parts: ParsedRecords[]): ParsedRecords {
     entries: parts.flatMap(p => p.entries),
     format: parts.every(p => p.format === 'table') ? 'table' : 'text',
     warnings: parts.flatMap(p => p.warnings),
+    excludedFields: parts.reduce((n, p) => n + (p.excludedFields ?? 0), 0),
+    personalNames: [...new Set(parts.flatMap(p => p.personalNames ?? []))],
   };
 }
 
