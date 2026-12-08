@@ -1,3 +1,6 @@
+import type { SchoolLevel } from '../types';
+import { officialByteLimit, type RecordAreaKind } from './recordGuidelines';
+
 // 나이스(NEIS) 생기부 시스템과 동일하게 UTF-8 인코딩 기준으로 바이트 수를 계산한다.
 // (한글 1자 = 3byte, 영문/숫자/공백 = 1byte)
 export function getByteLength(text: string): number {
@@ -57,8 +60,27 @@ export function parseByteLimits(raw: unknown): Record<RecordKind, number> {
   return limits;
 }
 
+// 중·고등학교는 나이스 입력 상한이 정해져 있다(2026 기재요령: 창체 영역·교과 세특 500자, 행발 300자).
+// 설정값이 이보다 크면 나이스에 들어가지 않으므로 공식 상한으로 낮춘다. 초등학교는 별도 제한이 없어 설정값을 그대로 쓴다.
+const KIND_TO_AREA: Record<RecordKind, RecordAreaKind> = {
+  opinion: 'opinion',
+  subject: 'subject',
+  creative: 'autonomy',
+  sports: 'club',
+};
+
+export function applyOfficialByteLimits(limits: Record<RecordKind, number>, level?: SchoolLevel): Record<RecordKind, number> {
+  if (!level) return limits;
+  const result = { ...limits };
+  for (const kind of RECORD_KINDS) {
+    const official = officialByteLimit(level, KIND_TO_AREA[kind]);
+    if (official !== null && result[kind] > official) result[kind] = official;
+  }
+  return result;
+}
+
 // 설정에서 바이트 상한을 읽어온다. 조회 실패 시에도 기본값으로 동작한다.
-export async function loadByteLimits(): Promise<Record<RecordKind, number>> {
+export async function loadByteLimits(level?: SchoolLevel): Promise<Record<RecordKind, number>> {
   const raw = await window.electronAPI.getConfig('neisByteLimits').catch(() => '');
-  return parseByteLimits(raw);
+  return applyOfficialByteLimits(parseByteLimits(raw), level);
 }

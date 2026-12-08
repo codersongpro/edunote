@@ -60,9 +60,9 @@ const OpinionGenerator: React.FC<Props> = ({ schoolLevel }) => {
   const [byteLimits, setByteLimits] = useState<Record<RecordKind, number>>(DEFAULT_BYTE_LIMITS);
   useEffect(() => {
     let cancelled = false;
-    loadByteLimits().then(limits => { if (!cancelled) setByteLimits(limits); });
+    loadByteLimits(schoolLevel).then(limits => { if (!cancelled) setByteLimits(limits); });
     return () => { cancelled = true; };
-  }, []);
+  }, [schoolLevel]);
 
   // 설정에 등록한 학생 번호-이름 명렬표(로컬 전용). 번호로 입력했을 때 실명 힌트를 보여주는 데만 쓴다.
   const [roster, setRoster] = useState<RosterEntry[]>([]);
@@ -1032,6 +1032,7 @@ const OpinionGenerator: React.FC<Props> = ({ schoolLevel }) => {
                              <div className="mt-2 flex justify-end">
                                <AiReviewButton
                                  target="record"
+                                 schoolLevel={schoolLevel}
                                  recordKind="opinion"
                                  studentName={student.name}
                                  sourceNotes={describeRecordSource(student)}

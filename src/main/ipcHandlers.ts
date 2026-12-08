@@ -11,7 +11,7 @@ import { sanitizeConfigEntry, MAX_STRING_VALUE_CHARS } from './configValidation'
 import { ALLOWED_CONFIG_KEYS } from './configRules';
 import { assertSafeUrl } from './netGuard';
 import { ApiTier, generateContent, generateContentMultipart, generateContentMultipartStream, testApiKey, generateSlideImage, resetModelCache, getModelDiagnostics, type ModelFallbackInfo } from './GeminiService';
-import { selectActiveApiKey } from './apiKeySelection';
+import { missingApiKeyMessage, selectActiveApiKey } from './apiKeySelection';
 import { generateHwpx } from './HwpxGenerator';
 import { resolveDialogPath, resolveOpenableDir, resolveAutoSavePath } from './pathSafety';
 import { semverGt } from './versionCompare';
@@ -68,6 +68,13 @@ function getActiveApi(): { apiKey: string; apiTier: ApiTier } {
   // 유료 모드에서 유료 키가 없을 때만 기존 무료 키를 보조 경로로 유지한다.
   const apiKey = selectActiveApiKey(apiTier, freeKey, paidKey);
   return { apiKey, apiTier };
+}
+
+// 실제 호출에 쓸 키가 없으면 모드에 맞는 안내와 함께 멈춘다.
+function requireActiveApi(): { apiKey: string; apiTier: ApiTier } {
+  const active = getActiveApi();
+  if (!active.apiKey) throw new Error(missingApiKeyMessage(active.apiTier, getSecret('geminiPaidApiKey')));
+  return active;
 }
 
 function sendModelFallbackNotice(
@@ -257,8 +264,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
   // ── AI Generation ─────────────────────────────────────────────────
   ipcMain.handle('ai:generate', async (e, prompt: string, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean }) => {
     validateGenerateArgs(prompt, systemInstruction, options);
-    const { apiKey, apiTier } = getActiveApi();
-    if (!apiKey) throw new Error('API 키가 설정되지 않았습니다. 설정에서 Gemini API 키를 입력해주세요.');
+    const { apiKey, apiTier } = requireActiveApi();
     const result = await generateContent(apiKey, prompt, { systemInstruction, ...options, apiTier });
     sendModelFallbackNotice(e, result);
     return result;
@@ -266,8 +272,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
 
   ipcMain.handle('ai:generate-multipart', async (e, parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean }) => {
     validateMultipartArgs(parts, systemInstruction, options);
-    const { apiKey, apiTier } = getActiveApi();
-    if (!apiKey) throw new Error('API 키가 설정되지 않았습니다. 설정에서 Gemini API 키를 입력해주세요.');
+    const { apiKey, apiTier } = requireActiveApi();
     const result = await generateContentMultipart(apiKey, parts, { systemInstruction, ...options, apiTier });
     sendModelFallbackNotice(e, result);
     return result;
@@ -279,8 +284,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
       throw new Error('AI 요청 형식이 올바르지 않습니다.');
     }
     validateMultipartArgs(parts, systemInstruction, options);
-    const { apiKey, apiTier } = getActiveApi();
-    if (!apiKey) throw new Error('API 키가 설정되지 않았습니다. 설정에서 Gemini API 키를 입력해주세요.');
+    const { apiKey, apiTier } = requireActiveApi();
     const result = await generateContentMultipartStream(apiKey, parts, { systemInstruction, ...options, apiTier }, (event) => {
       if (!e.sender.isDestroyed()) e.sender.send('ai:stream-event', { requestId, ...event });
     });
@@ -290,8 +294,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
 
   // 어떤 모델이 왜 선택되는지 설정 화면에서 확인할 수 있게 한다.
   ipcMain.handle('ai:model-info', async (_e, forceRefresh?: unknown) => {
-    const { apiKey, apiTier } = getActiveApi();
-    if (!apiKey) throw new Error('API 키가 설정되지 않았습니다. 설정에서 Gemini API 키를 입력해주세요.');
+    const { apiKey, apiTier } = requireActiveApi();
     return getModelDiagnostics(apiKey, apiTier, forceRefresh === true);
   });
 
@@ -518,11 +521,8 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     return { usedPlaintext };
   });
 
-  ipcMain.handle('config:has-api-key', () => {
-    const freeKey = getSecret('geminiApiKey');
-    const paidKey = getSecret('geminiPaidApiKey');
-    return [freeKey, paidKey].some(key => key.trim().length > 0);
-  });
+  // 「API 사용 가능」 표시는 실제 호출과 같은 기준(지금 모드에서 쓸 키가 있는지)으로 판단한다.
+  ipcMain.handle('config:has-api-key', () => getActiveApi().apiKey.trim().length > 0);
 
   ipcMain.handle('config:delete-api-key', (_e, apiTier?: ApiTier) => {
     const target = apiTier || store.get('apiTier') || 'free';

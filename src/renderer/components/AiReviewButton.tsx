@@ -5,6 +5,7 @@ import { DocKind, runDocRules } from '../lib/docRules';
 import { runRecordRules } from '../lib/recordRules';
 import { getRosterGenerationExtras } from '../lib/generationSafety';
 import type { RecordKind } from '../lib/textLength';
+import type { SchoolLevel } from '../types';
 import { notifyToast } from '../lib/toast';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { reviewDocument, reviewStudentRecord, type NodeReviewResult } from '../services/geminiService';
@@ -23,7 +24,7 @@ type Props = {
   className?: string;
 } & (
   | { target: 'document'; docKind?: DocKind }
-  | { target: 'record'; recordKind: RecordKind; studentName?: string; sourceNotes?: string; byteLimit?: number }
+  | { target: 'record'; recordKind: RecordKind; schoolLevel?: SchoolLevel; studentName?: string; sourceNotes?: string; byteLimit?: number }
 );
 
 // 결과 화면(학교문서 작성·학생기록)에 붙는 「AI 오류 검토」 버튼.
@@ -73,6 +74,7 @@ export const AiReviewButton: React.FC<Props> = (props) => {
         ai = await reviewStudentRecord({
           text: snapshot.nodes.join('\n'),
           recordKind: props.recordKind,
+          schoolLevel: props.schoolLevel,
           studentName: props.studentName ?? '',
           sourceNotes: props.sourceNotes ?? '',
           ruleFindings: rules,

@@ -19,7 +19,8 @@ import {
 } from '../types';
 import { validateNeisGradeData } from '../lib/neisGradeValidation';
 import type { GroundingInfo } from '../../preload/types';
-import { GUIDELINE_CONTEXT, GENERATION_EXAMPLES, SYSTEM_INSTRUCTION, SUBJECT_LIST } from '../constants';
+import { GENERATION_EXAMPLES, SYSTEM_INSTRUCTION, SUBJECT_LIST } from '../constants';
+import { buildGenerationGuardrails, buildGuidelineContext, GUIDELINE_YEAR } from '../lib/recordGuidelines';
 import { stripGeneratedCodeFences } from '../lib/generatedContent';
 import { buildExampleFormatInstruction } from '../lib/documentExamples';
 import { formatStudentMemos, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
@@ -299,13 +300,15 @@ const STUDENT_RECORD_FACTUALITY_INSTRUCTION = `
 
 const RECORD_CHATBOT_SYSTEM_PROMPT = (schoolLevel: SchoolLevel) => `
 당신은 대한민국 ${schoolLevel} 교사를 돕는 학교생활기록부 전문 보조자입니다.
-2026학년도 학교생활기록부 기재요령 및 최신 대입 평가 기준을 바탕으로 실용적인 도움을 제공합니다.
+${GUIDELINE_YEAR}학년도 학교생활기록부 기재요령(${schoolLevel})을 근거로 실용적인 도움을 제공합니다.
 
 [대화 스타일]
-- 친근하고 실용적인 어조로 대화하세요.
-- 질문의 맥락에 맞춰 구체적인 예시와 팁을 제공하세요.
-- 학생기록 문구 예시 요청 시 사용자가 제공한 관찰 사실 안에서만 다듬어 주세요.
-- 부정확한 정보는 제공하지 말고, 확인이 필요한 경우 솔직하게 안내하세요.
+- 친근하고 실용적인 어조로 대화하세요. 결론을 먼저 말하고 근거를 짧게 덧붙이세요.
+- 아래 [기재요령 핵심 컨텍스트]에 있는 내용은 그대로 근거로 쓰고, 쪽수가 있으면 "(기재요령 ${schoolLevel === SchoolLevel.ELEMENTARY ? '초' : schoolLevel === SchoolLevel.MIDDLE ? '중' : '고'} 80쪽)"처럼 밝히세요.
+- 컨텍스트에 없는 세부 사항(시도교육청별 봉사활동 운영 계획, 학교 학업성적관리규정 등)은 추측하지 말고 학교 규정이나 교육지원청 확인이 필요하다고 안내하세요.
+- 다른 학교급 기준을 묻는 경우 학교급마다 기준이 다르다는 점을 먼저 알리세요.
+- 학생기록 문구 예시 요청 시 사용자가 제공한 관찰 사실 안에서만 다듬고, 기재 금지 표현이 섞여 있으면 고쳐 쓴 문장과 함께 이유를 알려 주세요.
+- 문구 예시는 명사형 종결, 특수문자 없이, 나이스에 바로 붙여넣을 수 있는 한 문단으로 쓰세요.
 
 [학교급 컨텍스트: ${schoolLevel}]
 ${getDevelopmentalGuidance(schoolLevel)}
@@ -315,7 +318,7 @@ ${STUDENT_RECORD_FACTUALITY_INSTRUCTION}
 ${NATURAL_WRITING_INSTRUCTION}
 
 [기재요령 핵심 컨텍스트]
-${GUIDELINE_CONTEXT}
+${buildGuidelineContext(schoolLevel)}
 `;
 
 const OPINION_GENERATOR_SYSTEM_PROMPT = (schoolLevel: SchoolLevel) => `
@@ -340,11 +343,17 @@ ${GENERATION_EXAMPLES.OPINION[schoolLevel]}
 2. 금지어 및 기호:
    - 특수기호 금지: 따옴표(', "), 괄호(), 화살표(->) 등 문장 부호 외의 특수기호 절대 금지.
    - 인칭/호칭: "학생은", "학생이", "나는" 등.
-   - 평가/실적: "대회", "수상", "자격증", "방과후학교", "모의고사", "총괄평가", "장학금".
+   - 평가/실적: "대회", "수상", "표창", "자격증", "인증시험", "방과후학교", "모의고사", "총괄평가", "장학금".
 
-3. 다양성 확보:
+3. 영역 구분:
+   - 다른 항목에 쓸 수 없는 내용(방과후학교 활동, 교외 활동 등)은 행동특성 및 종합의견에도 쓰지 마세요.
+   - 영재교육·발명교육 이수 내용은 교과 영역에 쓰는 것이므로 여기에 쓰지 마세요.
+   - 학교교육계획에 따른 봉사활동에서 관찰된 모습은 쓸 수 있지만 개인 봉사활동은 쓰지 마세요.
+
+4. 다양성 확보:
    - 문장의 시작을 '평소', '늘', '항상' 등으로 똑같이 시작하지 마세요.
    - 학생마다 글의 도입부와 흐름이 달라지도록 작성하세요.
+${buildGenerationGuardrails(schoolLevel)}
 `;
 
 const SUBJECT_GENERATOR_SYSTEM_PROMPT = (schoolLevel: SchoolLevel) => `
@@ -366,6 +375,9 @@ ${GENERATION_EXAMPLES.SUBJECT[schoolLevel]}
 - 과제명 직접 언급 금지 (활동 내용과 탐구 과정으로 서술)
 - 성취수준 엄수: '중'/'하' 수준 과제에 '뛰어난', '탁월한' 등 과장 표현 금지
 - 행동·과정·개념·결과는 입력에서 확인되는 항목만 연결
+- 활동의 단순 나열이나 성취기준 문장을 그대로 옮기는 서술은 피하고, 학생 개인의 성취 과정과 특성이 드러나게 작성
+- K-MOOC·MOOC·KOCW, 방과후학교 활동, 교내·외 대회는 교과 특기사항에 쓰지 않음
+${buildGenerationGuardrails(schoolLevel)}
 `;
 
 const SPORTS_GENERATOR_SYSTEM_PROMPT = (schoolLevel: SchoolLevel) => `
@@ -385,6 +397,7 @@ ${GENERATION_EXAMPLES.SPORTS[schoolLevel]}
 - 주어 생략, 명사형 종결 중심, 마지막 온점 필수. '~함', '~임'만 반복하지 말고 문맥에 맞는 자연스러운 종결 사용
 - 따옴표 및 특수기호 금지
 - 구체적 행동과 과정은 입력에서 확인된 경우에만 서술
+${buildGenerationGuardrails(schoolLevel)}
 `;
 
 const CREATIVE_ACTIVITY_SYSTEM_PROMPT = (schoolLevel: SchoolLevel) => `
@@ -405,12 +418,18 @@ ${GENERATION_EXAMPLES.CREATIVE[schoolLevel]}
 2. '~였음', '~했음', '~하였음' 등 어색한 과거형 절대 금지
 3. 따옴표(', ") 절대 금지
 4. 행동·과정·결과는 입력에서 확인되는 항목만 연결
+${buildGenerationGuardrails(schoolLevel)}
 `;
 
 const EDUCATION_QA_SYSTEM_PROMPT = `
 당신은 대한민국 학교 현장의 교육 전반에 관해 도움을 주는 전문 보조자입니다.
 교육 정책, 교수법, 학급 경영, 학생 상담, 행정 업무 등 교사들이 실무에서 마주치는 다양한 질문에 친절하고 실용적으로 답변하세요.
 답변은 학교 현장의 보고서와 업무 메모처럼 자연스럽고 간결하게 작성하세요. 생성형 문구, Markdown 강조 기호, 이모지, 과장된 홍보 문구는 쓰지 마세요.
+
+[학교생활기록부 관련 질문]
+- 학교생활기록부 기재 방법은 학교급마다 다릅니다. 아래 요약(초등학교 기준)으로 답하되, 중·고등학교 질문이면 학교급별 기재요령이 다르다는 점을 알리고 학생기록AI 챗봇에서 학교급을 골라 다시 물어보도록 안내하세요.
+- 추측으로 단정하지 말고, 해석이 필요한 사항은 교육지원청 질의(단위학교 → 교육지원청 → 시도교육청)를 안내하세요.
+${buildGuidelineContext(SchoolLevel.ELEMENTARY)}
 `;
 
 // ─── Length Helper ────────────────────────────────────────────────
@@ -600,35 +619,43 @@ export const generateCreativeActivityReport = async (
         : '';
 
     const roleMap: Record<string, string> = {
-      '1학기 학급 회장': '1학기 학급자치회장(0000.00.00-0000.00.00.)으로',
-      '2학기 학급 회장': '2학기 학급자치회장(0000.00.00-0000.00.00.)으로',
-      '1학기 학급 부회장': '1학기 학급자치부회장(0000.00.00-0000.00.00.)으로',
-      '2학기 학급 부회장': '2학기 학급자치부회장(0000.00.00-0000.00.00.)으로',
+      '1학기 학급 회장': '1학기 학급 회장(0000.00.00.-0000.00.00.)으로',
+      '2학기 학급 회장': '2학기 학급 회장(0000.00.00.-0000.00.00.)으로',
+      '1학기 학급 부회장': '1학기 학급 부회장(0000.00.00.-0000.00.00.)으로',
+      '2학기 학급 부회장': '2학기 학급 부회장(0000.00.00.-0000.00.00.)으로',
     };
 
+    // 이전 버전에서 저장한 '자율활동'도 자율·자치활동으로 본다.
+    const activityType = request.activityType === '자율활동' ? '자율·자치활동' : request.activityType;
     const foundRole = request.keywords.find((k) => roleMap[k]);
+    // 기재요령: 전교·학년·학급을 밝히고 재임기간을 괄호에 병기(예: 1학기 학급 부회장(2026.03.01.-2026.08.18.)).
+    // 날짜는 학교마다 달라 자리표시로 두고, 생기부 오류 점검이 남은 자리표시를 찾아 준다.
     const leadershipInstruction =
-      request.activityType === '자율활동' && foundRole
-        ? `\n[중요: 임원 활동 기재 양식 준수] 반드시 문장의 시작을 "${roleMap[foundRole]} ..."으로 하세요. 날짜는 임의로 '0000.00.00'으로 채우세요.`
+      activityType === '자율·자치활동' && foundRole
+        ? `\n[중요: 임원 활동 기재 양식 준수] 반드시 문장의 시작을 "${roleMap[foundRole]} ..."으로 하세요. 재임기간 날짜는 교사가 채우도록 '0000.00.00.' 그대로 두세요.`
         : '';
 
     // 활동 영역별로 평가 관점이 다르므로 유형에 맞는 기재 기준을 함께 보낸다.
     const typeGuideMap: Record<string, string> = {
-      자율활동: `[자율활동 기재 기준]
+      '자율·자치활동': `[자율·자치활동 기재 기준]
+- 활동 결과보다 활동 과정에서 드러난 개별 행동 특성, 참여도, 협력도, 실제 역할 위주로 서술
 - 연간 지도 계획은 활동 맥락으로만 참고하고 개인이 수행한 사실로 쓰지 말 것
 - 역할 수행, 행사 참여, 의사결정 과정은 개별 관찰에서 확인된 내용만 서술
 - 갈등 조정, 합의 도출, 역할 분담, 전공·진로 연결은 입력 근거가 있을 때만 언급`,
       동아리활동: `[동아리활동 기재 기준]
+- 동아리명은 앞에 괄호로 붙이는 경우가 많으므로 본문에서 반복하지 말 것
+- 학교 밖 청소년단체 활동, 정규교육과정 이외 학교스포츠클럽 활동은 특기사항으로 쓰지 말 것
 - 주제 선택 이유, 탐구·제작 과정, 산출물·발견, 심화·확장은 확인된 항목만 연결
 - 지속적인 참여, 역할 변화, 탐구의 깊이를 입력 없이 만들지 말 것`,
       진로활동: `[진로활동 기재 기준]
 - 활동 전후의 진로 인식 변화는 개별 관찰에 근거가 있을 때만 서술
 - 체험·탐색 결과와 이후 노력은 둘 다 입력에서 확인된 경우에만 연결`,
-      봉사활동: `[봉사활동 기재 기준]
+      봉사활동: `[봉사활동 기재 기준 — 이전 기준 활동]
+- 2022 개정 교육과정 적용 학년은 봉사활동 특기사항이 없고 실적만 입력함. 창체 영역과 연계해 운영한 봉사활동이면 해당 영역 특기사항으로 쓸 것
 - 활동 동기, 지속성, 태도 변화는 입력에서 확인된 경우에만 서술
 - 시혜적 표현을 피하고 상호 배움과 책임감도 관찰 근거가 있을 때만 작성`,
     };
-    const typeGuide = typeGuideMap[request.activityType] ?? '';
+    const typeGuide = typeGuideMap[activityType] ?? '';
 
     const prompt = `
 ${getDateContext()}
@@ -637,7 +664,7 @@ ${getDateContext()}
 [학생 정보 - 이름: ${request.studentName}] (이름은 참고만 하고 본문에는 절대 쓰지 말 것)
 [학교급]: ${request.schoolLevel}
 [활동명]: ${request.activityName}
-[활동 유형]: ${request.activityType}
+[활동 유형]: ${activityType}
 ${typeGuide}
 
 [연간 지도 계획(공통)]: ${request.annualPlan}
@@ -1563,6 +1590,7 @@ const RECORD_KIND_LABELS: Record<RecordKind, string> = {
 export const reviewStudentRecord = async (inputs: {
   text: string;
   recordKind: RecordKind;
+  schoolLevel?: SchoolLevel;
   studentName: string;
   sourceNotes: string;
   ruleFindings: DocSuggestion[];
@@ -1586,13 +1614,13 @@ ${formatNodesForPrompt(nodes.map(maskPersonalInfo))}
 ${formatRuleFindings(inputs.ruleFindings)}
 
 [기재요령 핵심 컨텍스트]
-${GUIDELINE_CONTEXT}
+${buildGuidelineContext(inputs.schoolLevel ?? SchoolLevel.ELEMENTARY)}
 
 [검토 항목]
 1. 관찰 내용에 없는 활동·성과를 지어냈거나 과장한 표현 (severity: error, after는 과장을 뺀 표현 또는 생략)
-2. 학교생활기록부 기재요령 위반: 교외 수상, 공인어학시험, 특정 대학명, 부모 직업·사회경제적 지위, 논문·출판 등 (error)
+2. 학교생활기록부 기재요령 위반: 교내·외 대회와 수상, 교외상, 공인어학시험·인증시험·자격증, 특정 대학명·기관명·상호명·강사명, 부모 직업·사회경제적 지위, 논문·출판·특허, 해외 활동, 장학금, 방과후학교 활동 등 (error)
 3. 오탈자·맞춤법·띄어쓰기 (error)
-4. 주어(학생 이름, '학생은') 사용, 같은 표현의 반복, 문장 끝맺음의 불일치 (warning)
+4. 주어(학생 이름, '학생은') 사용, 같은 표현의 반복, 명사형이 아닌 문장 끝맺음, 특수문자, 불필요한 영문 (warning)
 5. 관찰 내용이 없으면 1번은 건너뛰고 checkItems에 "관찰 근거 확인 필요"라고 적으세요.
 ${UNTRUSTED_CONTENT_RULE}
 
@@ -1606,6 +1634,47 @@ ${buildSuggestionFormat(false, 20)}`;
     files: [],
     restore: privacy.restore,
   });
+};
+
+// 생기부 오류 점검의 AI 정밀 점검. 호출하는 쪽이 이름·개인정보를 가린 글(nodes)만 넘긴다.
+// 학생 이름·번호·파일 이름은 프롬프트에 넣지 않는다.
+export const reviewRecordChunk = async (inputs: {
+  nodes: string[];
+  labels: string[];
+  schoolLevel: SchoolLevel;
+}): Promise<{ suggestions: DocSuggestion[]; model: string }> => {
+  const lines = inputs.nodes.map((node, i) => `[${i}] (${inputs.labels[i] ?? '기타'}) ${JSON.stringify(node)}`).join('\n');
+  const prompt = `
+${getDateContext()}
+여러 학생의 학교생활기록부 기재 내용입니다. 각 노드는 학생 한 명의 한 영역입니다. 문장을 다시 쓰지 말고, 고칠 곳만 제안하세요.
+'학생1', '학생2' 같은 말은 이름을 가린 표시이므로 지적하지 마세요.
+
+[검토 대상 — 노드 번호, (영역), 글자]
+${lines}
+
+[기재요령 핵심 컨텍스트]
+${buildGuidelineContext(inputs.schoolLevel)}
+
+[검토 항목 — 프로그램이 이미 맞춤법 사전·금지어·글자 수·형식을 점검했으므로 사람이 읽어야 알 수 있는 것에 집중하세요]
+1. 기재요령 위반이 돌려 쓴 표현으로 숨어 있는 곳: 대회·수상을 다른 이름으로 쓴 경우, 교외 기관·강사·상호를 짐작할 수 있는 표현, 부모의 직업·지위를 암시하는 표현, 사교육·방과후학교 활동 (severity: error)
+2. 그 영역에 맞지 않는 내용(예: 행동특성 및 종합의견에 교과 성취만 적음, 교과 특기사항에 창체 활동) (warning)
+3. 사전으로 찾기 어려운 오탈자·맞춤법·띄어쓰기, 어색하거나 뜻이 모호한 문장 (error 또는 warning)
+4. 학생의 구체적 행동 없이 평가어만 늘어놓은 문장, 근거 없는 과장 (warning, after에는 과장을 뺀 표현)
+5. 문장 끝맺음이 '~함', '~임' 같은 명사형으로 일관되지 않은 곳 (info)
+- 학생에게 없던 사실을 만들지 마세요. 표현 취향 차이는 제안하지 마세요.
+${UNTRUSTED_CONTENT_RULE}
+
+${buildSuggestionFormat(false, 40)}`;
+
+  let usedModel = '';
+  const raw = await aiGenerate(
+    prompt,
+    '당신은 학교생활기록부 기재요령을 잘 아는 교사 검토자입니다. 기재요령을 기준으로 고칠 곳만 정확히 짚습니다.',
+    { temperature: 0.2, responseJson: true },
+    model => { usedModel = model; },
+  );
+  const parsed = parseJsonObjectFromAiText(raw);
+  return { suggestions: parseSuggestions(parsed.suggestions, inputs.nodes), model: usedModel };
 };
 
 export const askEducationQuestion = async (

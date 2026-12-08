@@ -44,7 +44,7 @@ const RecordChatbot: React.FC<Props> = ({ schoolLevel }) => {
   }, [messages]);
 
   const greetingText = (level: typeof schoolLevel) =>
-    `안녕하세요. 학교생활기록부 기재요령을 바탕으로 ${level} 선생님께 필요한 내용을 정리해 드리겠습니다. 기재 예시 요청, 특정 항목 작성법, 기재 금지 사항 확인 등 무엇이든 편하게 물어보세요.`;
+    `안녕하세요. 2026학년도 학교생활기록부 기재요령(${level})을 바탕으로 필요한 내용을 정리해 드리겠습니다. 항목별 작성법, 기재 금지 사항, 임원 재임기간 같은 표기 방법을 편하게 물어보세요. 다 쓴 생기부는 「생기부 오류 점검」에서 한꺼번에 확인할 수 있습니다.`;
 
   useEffect(() => {
     setMessages(prev => {
@@ -90,12 +90,22 @@ const RecordChatbot: React.FC<Props> = ({ schoolLevel }) => {
     setMessages([{ role: 'model', text: greetingText(schoolLevel), timestamp: Date.now() }]);
   };
 
-  const suggestedQuestions = [
-    '행동특성 및 종합의견에 학생 이름을 쓸 수 있나요?',
-    '교과세특에 기재 금지 사항이 뭔가요?',
-    '창체 특기사항 글자수 제한이 어떻게 되나요?',
-    '스포츠클럽 기재 방법을 알려주세요',
-  ];
+  // 2026 기재요령에서 교사들이 자주 헷갈리는 항목 위주로 학교급별 추천 질문을 고른다.
+  const suggestedQuestions = schoolLevel === SchoolLevel.ELEMENTARY
+    ? [
+      '학급 임원 재임기간은 어떻게 쓰나요?',
+      '자율·자치활동과 동아리활동 특기사항을 통합해 쓰는 방법은?',
+      '초등학교 학교스포츠클럽도 특기사항을 쓰나요?',
+      '교과 성취수준 및 특기사항에 쓰면 안 되는 내용은?',
+      '장기결석 학생의 행발과 창체는 어떻게 쓰나요?',
+    ]
+    : [
+      '행동특성 및 종합의견 글자수 제한은 몇 자인가요?',
+      '교내 대회 수상을 세특에 쓸 수 있나요?',
+      '자율동아리는 어떻게 기재하나요?',
+      schoolLevel === SchoolLevel.HIGH ? '소논문(연구보고서)은 세특에 쓸 수 있나요?' : '학교스포츠클럽 특기사항은 누가 어디에 쓰나요?',
+      '학교폭력 조치사항 삭제 시기는 언제인가요?',
+    ];
 
   return (
     <div className="flex flex-col h-full bg-white dark:bg-[#221E1B]">

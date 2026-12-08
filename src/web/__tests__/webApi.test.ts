@@ -75,6 +75,14 @@ describe('웹판 설정', () => {
   it('API 키가 없으면 AI 요청을 보내지 않고 안내한다', async () => {
     await expect(webApi.aiGenerate('안녕')).rejects.toThrow('API 키가 설정되지 않았습니다');
   });
+
+  it('무료 모드에 유료 키만 있으면 사용 가능으로 표시하지 않고 모드 전환을 안내한다', async () => {
+    await webApi.setApiKey('AIza-paid', 'paid');
+    expect(await webApi.hasApiKey()).toBe(true);
+    await webApi.setConfig({ apiTier: 'free' });
+    expect(await webApi.hasApiKey()).toBe(false);
+    await expect(webApi.aiGenerate('안녕')).rejects.toThrow('무료 API 키가 없습니다');
+  });
 });
 
 describe('웹판 데이터·백업', () => {

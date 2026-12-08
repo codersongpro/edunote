@@ -487,13 +487,13 @@ const SettingsScreen: React.FC = () => {
             <label className={labelClass}>API 사용 방식</label>
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => { setApiTier('free'); setModelInfo(null); setModelInfoError(''); window.electronAPI.setConfig({ apiTier: 'free' }); setTestStatus('idle'); }}
+                onClick={() => { setApiTier('free'); setModelInfo(null); setModelInfoError(''); Promise.resolve(window.electronAPI.setConfig({ apiTier: 'free' })).then(() => window.dispatchEvent(new CustomEvent(API_KEY_UPDATED_EVENT))); setTestStatus('idle'); }}
                 className={`rounded-md border p-2.5 text-left text-sm transition-all ${apiTier === 'free' ? 'border-green-500 bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-300' : 'border-[#E7E5E4] text-[#78716C] dark:border-[#2E2822] dark:text-[#9C8F87]'}`}
               >
                 <span className="block font-bold">무료 Gmail 기본</span>
               </button>
               <button
-                onClick={() => { setApiTier('paid'); setModelInfo(null); setModelInfoError(''); window.electronAPI.setConfig({ apiTier: 'paid' }); setTestStatus('idle'); }}
+                onClick={() => { setApiTier('paid'); setModelInfo(null); setModelInfoError(''); Promise.resolve(window.electronAPI.setConfig({ apiTier: 'paid' })).then(() => window.dispatchEvent(new CustomEvent(API_KEY_UPDATED_EVENT))); setTestStatus('idle'); }}
                 className={`rounded-md border p-2.5 text-left text-sm transition-all ${apiTier === 'paid' ? 'border-purple-500 bg-purple-50 text-purple-800 dark:bg-purple-900/20 dark:text-purple-300' : 'border-[#E7E5E4] text-[#78716C] dark:border-[#2E2822] dark:text-[#9C8F87]'}`}
               >
                 <span className="block font-bold">유료 API</span>

@@ -1,0 +1,520 @@
+// 생기부 오류 점검 화면.
+// 개인정보 보호 원칙
+// 1) 파일은 이 기기에서만 읽고 점검한다. 규칙 점검은 네트워크를 쓰지 않는다.
+// 2) 올린 파일·점검 결과는 어디에도 저장하지 않는다(작업 임시저장·복원 대상도 아님). 「지우기」나 화면 종료로 사라진다.
+// 3) AI 정밀 점검은 기본으로 꺼져 있고, 이름·개인정보를 가린 글을 미리 보여 주고 동의를 받은 뒤에만 보낸다.
+// 4) 결과 복사·CSV 저장은 기본으로 학생 이름을 번호로 바꿔 내보낸다.
+
+import React from 'react';
+import {
+  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileUp, Info, Loader2, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
+} from 'lucide-react';
+import { AppMode, SchoolLevel } from '../types';
+import { useGenerationTracker } from '../hooks/useGenerationTracker';
+import { notifyToast } from '../lib/toast';
+import { copyPlainTextToClipboard } from '../lib/clipboard';
+import { toCsv } from '../lib/csv';
+import { describeGenerationError } from '../lib/generationErrors';
+import { getRosterGenerationExtras } from '../lib/generationSafety';
+import { mergeParsed, makeStudentLabeler, parseRecordText, UNKNOWN_STUDENT } from '../lib/recordParse';
+import type { ParsedRecords, RecordEntry } from '../lib/recordParse';
+import { readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
+import {
+  applyIssueFixes, checkRecords, ISSUE_CATEGORIES, SEVERITY_LABELS, summarizeIssues,
+} from '../lib/recordCheck';
+import type { IssueSeverity, RecordIssue } from '../lib/recordCheck';
+import { buildAiPayload, formatChunkForPrompt } from '../lib/recordAiPayload';
+import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
+import { reviewRecordChunk } from '../services/geminiService';
+
+const inputClass = 'w-full px-3 py-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-sm text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
+const toolButtonClass = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#EDE8E1] dark:border-[#2E2822] text-xs text-[#57534E] dark:text-[#C4B8B0] disabled:opacity-40 hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420] whitespace-nowrap';
+const selectClass = 'px-3 py-1.5 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
+const cardClass = 'rounded-xl border border-[#EDE8E1] dark:border-[#2E2822] bg-white dark:bg-[#1C1714]';
+
+const SEVERITY_STYLE: Record<IssueSeverity, { badge: string; mark: string; icon: React.ElementType }> = {
+  error: { badge: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', mark: 'bg-red-200/80 dark:bg-red-800/60', icon: AlertTriangle },
+  warning: { badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300', mark: 'bg-amber-200/80 dark:bg-amber-800/60', icon: AlertTriangle },
+  info: { badge: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300', mark: 'bg-sky-200/70 dark:bg-sky-800/50', icon: Info },
+};
+
+const LEVELS = [SchoolLevel.ELEMENTARY, SchoolLevel.MIDDLE, SchoolLevel.HIGH];
+
+// 문제 위치를 형광펜처럼 칠한 본문. 겹치는 구간은 더 심각한 문제의 색을 쓴다.
+function HighlightedText({ text, issues, activeId }: { text: string; issues: RecordIssue[]; activeId: string | null }) {
+  const spans = issues
+    .filter(i => i.start !== undefined && i.end !== undefined && i.end > i.start)
+    .sort((a, b) => a.start! - b.start!);
+  if (!text) return <p className="text-sm italic text-[#A8A29E]">(비어 있음)</p>;
+  const parts: React.ReactNode[] = [];
+  let pos = 0;
+  for (const s of spans) {
+    if (s.start! < pos) continue;
+    if (s.start! > pos) parts.push(text.slice(pos, s.start));
+    parts.push(
+      <mark key={s.id} className={`${SEVERITY_STYLE[s.severity].mark} rounded px-0.5 text-inherit ${activeId === s.id ? 'ring-2 ring-violet-500' : ''}`} title={s.message}>
+        {text.slice(s.start, s.end)}
+      </mark>,
+    );
+    pos = s.end!;
+  }
+  parts.push(text.slice(pos));
+  return <p className="text-sm leading-relaxed whitespace-pre-wrap break-words text-[#1C1917] dark:text-[#F0EBE6]">{parts}</p>;
+}
+
+interface AiState {
+  status: 'idle' | 'running' | 'done';
+  done: number;
+  total: number;
+  error: string;
+  model: string;
+}
+
+const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel }) => {
+  const { startGeneration, updateProgress, endGeneration, isCancelRequested, callWithAbort } = useGenerationTracker(AppMode.RECORD_CHECK);
+  const [level, setLevel] = React.useState<SchoolLevel>(schoolLevel);
+  React.useEffect(() => setLevel(schoolLevel), [schoolLevel]);
+
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [pasted, setPasted] = React.useState('');
+  const [isDragging, setIsDragging] = React.useState(false);
+  const [reading, setReading] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [parsed, setParsed] = React.useState<ParsedRecords | null>(null);
+  const [entries, setEntries] = React.useState<RecordEntry[]>([]);
+  const [ruleIssues, setRuleIssues] = React.useState<RecordIssue[]>([]);
+  const [aiIssues, setAiIssues] = React.useState<RecordIssue[]>([]);
+  const [rosterNames, setRosterNames] = React.useState<string[]>([]);
+
+  const [hideNames, setHideNames] = React.useState(true);
+  const [severityFilter, setSeverityFilter] = React.useState<Record<IssueSeverity, boolean>>({ error: true, warning: true, info: false });
+  const [categoryFilter, setCategoryFilter] = React.useState('');
+  const [studentFilter, setStudentFilter] = React.useState('');
+  const [search, setSearch] = React.useState('');
+  const [onlyWithIssues, setOnlyWithIssues] = React.useState(true);
+  const [activeIssue, setActiveIssue] = React.useState<string | null>(null);
+
+  const [aiOpen, setAiOpen] = React.useState(false);
+  const [aiConsent, setAiConsent] = React.useState(false);
+  const [ai, setAi] = React.useState<AiState>({ status: 'idle', done: 0, total: 0, error: '', model: '' });
+  const runIdRef = React.useRef(0);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // 화면을 떠나면 읽은 내용을 메모리에서도 지운다.
+  React.useEffect(() => () => { runIdRef.current++; }, []);
+  React.useEffect(() => {
+    const handler = () => { runIdRef.current++; setAi(prev => (prev.status === 'running' ? { ...prev, status: 'idle' } : prev)); };
+    window.addEventListener('edunote-generation-reset', handler);
+    return () => window.removeEventListener('edunote-generation-reset', handler);
+  }, []);
+
+  const issues = React.useMemo(() => [...ruleIssues, ...aiIssues], [ruleIssues, aiIssues]);
+  const issuesByEntry = React.useMemo(() => {
+    const map = new Map<string, RecordIssue[]>();
+    for (const i of issues) map.set(i.entryId, [...(map.get(i.entryId) ?? []), i]);
+    return map;
+  }, [issues]);
+  const label = React.useMemo(() => makeStudentLabeler(entries, hideNames), [entries, hideNames]);
+  const students = React.useMemo(() => Array.from(new Set(entries.map(e => e.student))), [entries]);
+  const summary = summarizeIssues(issues);
+
+  const addFiles = (list: FileList | File[]) => {
+    const accepted = Array.from(list).filter(f => /\.(pdf|xlsx|csv|txt|hwpx|hwp|xls)$/i.test(f.name));
+    if (accepted.length < Array.from(list).length) notifyToast({ type: 'error', title: 'PDF, 엑셀(xlsx), CSV, TXT, HWPX 파일만 올릴 수 있습니다.' });
+    setFiles(prev => [...prev, ...accepted.filter(f => !prev.some(p => p.name === f.name && p.size === f.size))].slice(0, 10));
+  };
+
+  const recheck = React.useCallback((next: RecordEntry[], names = rosterNames, lv = level) => {
+    setRuleIssues(checkRecords(next, { level: lv, rosterNames: names }));
+  }, [rosterNames, level]);
+
+  const runCheck = async () => {
+    if (files.length === 0 && !pasted.trim()) { setError('파일을 올리거나 내용을 붙여넣어 주세요.'); return; }
+    const runId = ++runIdRef.current;
+    setReading(true);
+    setError('');
+    setAiIssues([]);
+    setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
+    try {
+      const { rosterNames: names } = await getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] }));
+      const parts: ParsedRecords[] = [];
+      for (const file of files) parts.push(await readRecordFile(file, names));
+      if (pasted.trim()) parts.push(parseRecordText(pasted, names));
+      if (runId !== runIdRef.current) return;
+      const merged = mergeParsed(parts);
+      if (merged.entries.length === 0) throw new RecordFileError('점검할 기록을 찾지 못했습니다. 파일 내용을 확인해 주세요.');
+      setRosterNames(names);
+      setParsed(merged);
+      setEntries(merged.entries);
+      setRuleIssues(checkRecords(merged.entries, { level, rosterNames: names }));
+      setStudentFilter('');
+    } catch (err) {
+      if (runId !== runIdRef.current) return;
+      setError(err instanceof RecordFileError ? err.message : `파일을 읽지 못했습니다. ${err instanceof Error ? err.message : ''}`.trim());
+    } finally {
+      if (runId === runIdRef.current) setReading(false);
+    }
+  };
+
+  const clearAll = () => {
+    runIdRef.current++;
+    setFiles([]);
+    setPasted('');
+    setParsed(null);
+    setEntries([]);
+    setRuleIssues([]);
+    setAiIssues([]);
+    setError('');
+    setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
+    setAiConsent(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    notifyToast({ type: 'success', title: '올린 파일과 점검 결과를 지웠습니다.' });
+  };
+
+  const changeLevel = (next: SchoolLevel) => {
+    setLevel(next);
+    if (entries.length) recheck(entries, rosterNames, next);
+  };
+
+  const applyFixes = (entry: RecordEntry, only?: RecordIssue) => {
+    const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && !i.fromAi);
+    const aiTargets = only ? [] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && i.fromAi);
+    const text = applyIssueFixes(entry.text, [...targets, ...aiTargets]);
+    if (text === entry.text) return;
+    const next = entries.map(e => (e.id === entry.id ? { ...e, text } : e));
+    setEntries(next);
+    recheck(next);
+    // 글이 바뀌면 그 항목의 AI 제안 위치가 어긋나므로 지운다.
+    setAiIssues(prev => prev.filter(i => i.entryId !== entry.id));
+  };
+
+  const copyEntry = async (entry: RecordEntry) => {
+    if (await copyPlainTextToClipboard(entry.text)) notifyToast({ type: 'success', title: '글을 복사했습니다.', description: '나이스에 붙여넣기 전에 한 번 더 읽어 주세요.' });
+  };
+
+  // ─── AI 정밀 점검 ───
+  const payload = React.useMemo(() => (aiOpen ? buildAiPayload(entries, rosterNames) : null), [aiOpen, entries, rosterNames]);
+
+  const runAi = async () => {
+    if (!payload || !aiConsent) return;
+    const runId = ++runIdRef.current;
+    setAiOpen(false);
+    setAiConsent(false);
+    setAiIssues([]);
+    setAi({ status: 'running', done: 0, total: payload.chunks.length, error: '', model: '' });
+    startGeneration(0);
+    const found: RecordIssue[] = [];
+    let model = '';
+    try {
+      for (let c = 0; c < payload.chunks.length; c++) {
+        if (isCancelRequested() || runId !== runIdRef.current) break;
+        const chunk = payload.chunks[c];
+        const result = await callWithAbort(() => reviewRecordChunk({ nodes: chunk.nodes, labels: chunk.labels, schoolLevel: level }));
+        model = result.model || model;
+        for (const s of result.suggestions) {
+          const entry = entries.find(e => e.id === chunk.entryIds[s.idx]);
+          if (!entry) continue;
+          const before = payload.restore(s.before);
+          const start = before ? entry.text.indexOf(before) : -1;
+          const after = s.after !== undefined ? payload.restore(s.after) : undefined;
+          found.push({
+            id: `ai-${c}-${found.length}`,
+            entryId: entry.id,
+            severity: s.severity,
+            category: 'AI 검토',
+            message: `${s.category}: ${payload.restore(s.reason)}${after !== undefined && before ? ` ('${before}' → '${after || '삭제'}')` : ''}${s.needsCheck ? ' (확인 필요)' : ''}`,
+            fromAi: true,
+            ...(start >= 0 ? { start, end: start + before.length, ...(after !== undefined ? { replacement: after } : {}) } : {}),
+          });
+        }
+        if (runId !== runIdRef.current) return;
+        setAiIssues([...found]);
+        setAi(prev => ({ ...prev, done: c + 1, model }));
+        updateProgress(Math.round(((c + 1) / payload.chunks.length) * 100));
+      }
+      if (runId !== runIdRef.current) return;
+      setAi(prev => ({ ...prev, status: 'done', model }));
+      notifyToast({ type: 'success', title: `AI 정밀 점검을 마쳤습니다. 제안 ${found.length}개` });
+    } catch (err) {
+      if (runId !== runIdRef.current) return;
+      const message = err instanceof Error && err.message === 'CANCELLED' ? '중단했습니다.' : describeGenerationError(err);
+      setAi(prev => ({ ...prev, status: found.length ? 'done' : 'idle', error: message }));
+    } finally {
+      endGeneration();
+    }
+  };
+
+  // ─── 내보내기 (기본: 이름 가림) ───
+  const exportRows = () => {
+    const byId = new Map(entries.map(e => [e.id, e]));
+    return issues.map(i => {
+      const e = byId.get(i.entryId)!;
+      const excerpt = i.start !== undefined && i.end !== undefined ? e.text.slice(i.start, i.end) : '';
+      const hide = (t: string) => (hideNames ? maskNames(t, students) : t);
+      return [label(e), e.area, SEVERITY_LABELS[i.severity], i.category, hide(i.message), hide(excerpt), hide(i.replacement ?? '')];
+    });
+  };
+  const copyReport = async () => {
+    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `고쳐야 함 ${summary.error} · 확인 필요 ${summary.warning} · 참고 ${summary.info}`, ''];
+    for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
+    if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
+  };
+  const saveCsv = async () => {
+    const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안'], ...exportRows()]);
+    try {
+      const saved = await window.electronAPI.saveCsv(csv, `생기부_오류점검_${new Date().toISOString().slice(0, 10)}.csv`);
+      if (saved) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 CSV로 저장했습니다.' : 'CSV로 저장했습니다(학생 이름 포함).' });
+    } catch {
+      notifyToast({ type: 'error', title: 'CSV를 저장하지 못했습니다.' });
+    }
+  };
+
+  // ─── 걸러 보기 ───
+  const q = search.trim();
+  const visibleIssues = (entry: RecordEntry) => (issuesByEntry.get(entry.id) ?? []).filter(i =>
+    severityFilter[i.severity] && (!categoryFilter || i.category === categoryFilter) && (!q || i.message.includes(q)));
+  const visibleEntries = entries.filter(e =>
+    (!studentFilter || e.student === studentFilter)
+    && (!q || e.text.includes(q) || e.area.includes(q) || visibleIssues(e).length > 0)
+    && (!onlyWithIssues || visibleIssues(e).length > 0));
+  const groups = students
+    .map(student => ({ student, list: visibleEntries.filter(e => e.student === student) }))
+    .filter(g => g.list.length > 0);
+  const studentCount = students.filter(s => s !== UNKNOWN_STUDENT).length;
+
+  return (
+    <div className="h-full overflow-y-auto bg-[#FAF9F7] dark:bg-[#120E0C]">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-5 space-y-4">
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-lg sm:text-xl font-bold text-[#1C1917] dark:text-[#F0EBE6]">
+              <ScanSearch className="w-5 h-5 text-violet-600" /> 생기부 오류 점검
+            </h1>
+            <p className="mt-1 text-sm text-[#78716C] dark:text-[#9C8F87]">
+              학교생활기록부나 나이스 종합일람표를 올리면 누락, 오타, {GUIDELINE_YEAR}학년도 기재요령에 어긋나는 표현을 찾습니다.
+            </p>
+          </div>
+          <label className="flex items-center gap-2 text-sm whitespace-nowrap text-[#57534E] dark:text-[#C4B8B0]">
+            학교급
+            <select value={level} onChange={e => changeLevel(e.target.value as SchoolLevel)} className={`${selectClass} text-sm`} aria-label="학교급">
+              {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </label>
+        </header>
+
+        <div role="note" className="flex gap-3 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200">
+          <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">이 기능은 파일을 외부로 보내지 않습니다.</p>
+            <p className="text-xs sm:text-sm opacity-90">파일은 이 기기에서만 읽고 점검하며 인터넷 연결 없이도 동작합니다. 올린 파일과 결과는 저장하지 않으므로 「지우기」를 누르거나 앱을 닫으면 사라집니다. AI 정밀 점검은 직접 켤 때만, 이름을 가린 내용을 확인받은 뒤 보냅니다.</p>
+          </div>
+        </div>
+
+        <section className={`${cardClass} p-4 space-y-3`}>
+          <div
+            onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={e => { e.preventDefault(); setIsDragging(false); addFiles(e.dataTransfer.files); }}
+            className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors ${isDragging ? 'border-violet-500 bg-violet-50 dark:bg-violet-950/30' : 'border-[#E7E5E4] dark:border-[#2E2822]'}`}
+          >
+            <FileUp className="w-7 h-7 mx-auto text-violet-500" />
+            <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">파일을 끌어다 놓거나</p>
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium">
+              파일 선택
+            </button>
+            <input ref={fileInputRef} type="file" multiple accept={RECORD_FILE_ACCEPT} className="hidden" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+            <p className="mt-2 text-xs text-[#A8A29E]">PDF · 엑셀(xlsx) · CSV · TXT · HWPX, 최대 10개. 나이스 종합일람표는 엑셀로 내려받으면 가장 정확합니다.</p>
+          </div>
+          {files.length > 0 && (
+            <ul className="flex flex-wrap gap-2">
+              {files.map(f => (
+                <li key={`${f.name}-${f.size}`} className="flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-[#F5F2EE] dark:bg-[#2A2420] text-xs text-[#57534E] dark:text-[#C4B8B0]">
+                  <span className="max-w-[14rem] truncate">{f.name}</span>
+                  <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles(prev => prev.filter(p => p !== f))} className="p-0.5 rounded-full hover:bg-black/10"><X className="w-3.5 h-3.5" /></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <details className="group">
+            <summary className="cursor-pointer text-sm text-[#57534E] dark:text-[#C4B8B0] select-none">글로 붙여넣기</summary>
+            <textarea
+              value={pasted}
+              onChange={e => setPasted(e.target.value)}
+              rows={6}
+              className={`${inputClass} mt-2 font-mono`}
+              placeholder={'학생마다 "번호 이름" 줄을 먼저 쓰고, 영역 이름 다음에 내용을 붙여넣어 주세요.\n예)\n1 홍길동\n행동특성 및 종합의견\n친구의 이야기를 끝까지 듣고 자기 생각을 차분하게 말함.'}
+            />
+          </details>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={runCheck} disabled={reading} className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-semibold">
+              {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
+              {reading ? '읽는 중...' : '점검 시작'}
+            </button>
+            <button type="button" onClick={clearAll} className={toolButtonClass}><Eraser className="w-3.5 h-3.5" /> 지우기</button>
+          </div>
+          {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        </section>
+
+        {parsed && (
+          <>
+            <section className={`${cardClass} p-4 space-y-3`}>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Stat label="학생 / 항목" value={`${studentCount}명 / ${entries.length}개`} />
+                <Stat label="고쳐야 함" value={summary.error} tone="error" />
+                <Stat label="확인 필요" value={summary.warning} tone="warning" />
+                <Stat label="참고" value={summary.info} tone="info" />
+              </div>
+              {parsed.warnings.length > 0 && (
+                <ul className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
+                  {parsed.warnings.map(w => <li key={w} className="flex gap-1.5"><Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />{w}</li>)}
+                </ul>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => { setAiConsent(false); setAiOpen(true); }} disabled={ai.status === 'running' || entries.length === 0} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-violet-300 dark:border-violet-800 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 disabled:opacity-40">
+                  {ai.status === 'running' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {ai.status === 'running' ? `AI 점검 중 (${ai.done}/${ai.total})` : 'AI 정밀 점검 (선택)'}
+                </button>
+                <button type="button" onClick={copyReport} disabled={issues.length === 0} className={toolButtonClass}><ClipboardCopy className="w-3.5 h-3.5" /> 결과 복사</button>
+                <button type="button" onClick={saveCsv} disabled={issues.length === 0} className={toolButtonClass}><Download className="w-3.5 h-3.5" /> CSV 저장</button>
+                <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0] ml-auto">
+                  <input type="checkbox" checked={hideNames} onChange={e => setHideNames(e.target.checked)} className="accent-violet-600" />
+                  <EyeOff className="w-3.5 h-3.5" /> 이름 가리기(화면·복사·CSV)
+                </label>
+              </div>
+              {ai.error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">AI 정밀 점검: {ai.error}</p>}
+              {ai.status === 'done' && !ai.error && <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">AI 제안 {aiIssues.length}개를 'AI 검토'로 표시했습니다. AI 제안은 틀릴 수 있으니 기재요령과 대조해 주세요.</p>}
+            </section>
+
+            <section className={`${cardClass} p-3 flex flex-wrap items-center gap-2`}>
+              {(['error', 'warning', 'info'] as IssueSeverity[]).map(s => (
+                <button key={s} type="button" aria-pressed={severityFilter[s]} onClick={() => setSeverityFilter(prev => ({ ...prev, [s]: !prev[s] }))}
+                  className={`px-2.5 py-1 rounded-full text-xs font-medium border ${severityFilter[s] ? `${SEVERITY_STYLE[s].badge} border-transparent` : 'border-[#E7E5E4] dark:border-[#2E2822] text-[#A8A29E]'}`}>
+                  {SEVERITY_LABELS[s]} {summary[s]}
+                </button>
+              ))}
+              <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className={`${selectClass} py-1 text-xs`} aria-label="분류">
+                <option value="">모든 분류</option>
+                {ISSUE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={studentFilter} onChange={e => setStudentFilter(e.target.value)} className={`${selectClass} py-1 text-xs max-w-[10rem]`} aria-label="학생">
+                <option value="">모든 학생</option>
+                {students.map(s => { const first = entries.find(e => e.student === s)!; return <option key={s} value={s}>{label(first)}</option>; })}
+              </select>
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="찾기" className={`${inputClass} py-1 text-xs flex-1 min-w-[8rem]`} aria-label="결과에서 찾기" />
+              <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0]">
+                <input type="checkbox" checked={onlyWithIssues} onChange={e => setOnlyWithIssues(e.target.checked)} className="accent-violet-600" /> 문제 있는 항목만
+              </label>
+            </section>
+
+            {groups.length === 0 ? (
+              <div className={`${cardClass} p-8 text-center`}>
+                <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500" />
+                <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">{issues.length === 0 ? '규칙 점검에서 찾은 문제가 없습니다.' : '지금 조건에 맞는 항목이 없습니다. 걸러 보기 조건을 바꿔 보세요.'}</p>
+              </div>
+            ) : groups.map(({ student, list }) => (
+              <section key={student} className={`${cardClass} overflow-hidden`}>
+                <h2 className="px-4 py-2.5 bg-[#F5F2EE] dark:bg-[#231D19] text-sm font-semibold text-[#1C1917] dark:text-[#F0EBE6]">{label(list[0])}</h2>
+                <div className="divide-y divide-[#EDE8E1] dark:divide-[#2E2822]">
+                  {list.map(entry => {
+                    const shown = visibleIssues(entry);
+                    const fixable = (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined);
+                    return (
+                      <article key={entry.id} className="p-4 grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                        <div className="min-w-0 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-violet-700 dark:text-violet-300">{entry.area}</span>
+                            {entry.kind !== 'other' && entry.area !== AREA_KIND_LABELS[entry.kind] && <span className="text-[11px] text-[#A8A29E]">{AREA_KIND_LABELS[entry.kind]}</span>}
+                            <span className="text-[11px] text-[#A8A29E]">{entry.text.length.toLocaleString()}자</span>
+                          </div>
+                          <HighlightedText text={entry.text} issues={issuesByEntry.get(entry.id) ?? []} activeId={activeIssue} />
+                          <div className="flex flex-wrap gap-2">
+                            {fixable.length > 0 && <button type="button" onClick={() => applyFixes(entry)} className={toolButtonClass}><Wand2 className="w-3.5 h-3.5" /> 고침 제안 모두 적용 ({fixable.length})</button>}
+                            <button type="button" onClick={() => copyEntry(entry)} disabled={!entry.text} className={toolButtonClass}><ClipboardCopy className="w-3.5 h-3.5" /> 글 복사</button>
+                          </div>
+                        </div>
+                        <ul className="space-y-1.5 min-w-0">
+                          {shown.length === 0 && <li className="text-xs text-[#A8A29E]">표시할 문제가 없습니다.</li>}
+                          {shown.map(i => {
+                            const Icon = SEVERITY_STYLE[i.severity].icon;
+                            return (
+                              <li key={i.id} onMouseEnter={() => setActiveIssue(i.id)} onMouseLeave={() => setActiveIssue(null)} className="flex gap-2 rounded-lg p-2 bg-[#FAF9F7] dark:bg-[#171210]">
+                                <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${i.severity === 'error' ? 'text-red-500' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${SEVERITY_STYLE[i.severity].badge}`}>{SEVERITY_LABELS[i.severity]}</span>
+                                    <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}</span>
+                                  </div>
+                                  <p className="mt-0.5 text-xs leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{hideNames ? maskNames(i.message, students) : i.message}</p>
+                                </div>
+                                {i.replacement !== undefined && (
+                                  <button type="button" onClick={() => applyFixes(entry, i)} className="self-start text-[11px] px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap">적용</button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+            <p className="text-xs text-[#A8A29E] pb-4">점검 결과는 참고용입니다. 최종 판단은 {GUIDELINE_YEAR}학년도 학교생활기록부 기재요령과 학교 학업성적관리위원회 기준을 따라 주세요. 고친 글은 나이스에 직접 입력해야 반영됩니다.</p>
+          </>
+        )}
+      </div>
+
+      {aiOpen && payload && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="record-ai-title">
+          <div className="w-full sm:max-w-2xl max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-[#1C1714] shadow-xl">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-[#EDE8E1] dark:border-[#2E2822]">
+              <h2 id="record-ai-title" className="flex items-center gap-2 font-semibold text-[#1C1917] dark:text-[#F0EBE6]"><Sparkles className="w-4 h-4 text-violet-600" /> AI 정밀 점검</h2>
+              <button type="button" aria-label="닫기" onClick={() => setAiOpen(false)} className="p-1 rounded hover:bg-black/5"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="overflow-y-auto px-5 py-4 space-y-3 text-sm text-[#57534E] dark:text-[#C4B8B0]">
+              <p>규칙으로 찾기 어려운 돌려 쓴 금지 표현, 영역에 맞지 않는 내용, 어색한 문장을 AI(Google Gemini)가 한 번 더 봅니다. 설정한 API 키로 보내며, 이 경우에만 아래 내용이 외부로 나갑니다.</p>
+              <ul className="list-disc pl-5 space-y-0.5 text-xs">
+                <li>학생 이름·번호·파일 이름은 보내지 않습니다. 본문에 나온 이름은 '학생1'처럼 바꿉니다.</li>
+                <li>주민등록번호·휴대전화 번호·주소로 보이는 글자는 가립니다.</li>
+                <li>보내는 양: 항목 {payload.chunks.reduce((n, c) => n + c.nodes.length, 0)}개, {payload.totalChars.toLocaleString()}자, {payload.chunks.length}번에 나눠 보냄{payload.skipped > 0 ? ` (항목이 많아 ${payload.skipped}개는 제외)` : ''}</li>
+              </ul>
+              <div>
+                <p className="text-xs font-semibold mb-1">실제로 보낼 내용 미리보기</p>
+                <pre className="max-h-64 overflow-auto rounded-lg bg-[#FAF9F7] dark:bg-[#120E0C] border border-[#EDE8E1] dark:border-[#2E2822] p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-words">
+                  {payload.chunks.map((c, i) => `── ${i + 1}번째 묶음 ──\n${formatChunkForPrompt(c)}`).join('\n\n') || '(보낼 내용이 없습니다)'}
+                </pre>
+              </div>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} className="mt-1 accent-violet-600" />
+                <span>위 내용이 AI 서비스로 전송된다는 것을 확인했고, 학교 개인정보 처리 지침에 맞게 사용합니다.</span>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 border-t border-[#EDE8E1] dark:border-[#2E2822]">
+              <button type="button" onClick={() => setAiOpen(false)} className={toolButtonClass}>취소</button>
+              <button type="button" onClick={runAi} disabled={!aiConsent || payload.chunks.length === 0} className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-40 text-white text-sm font-medium">
+                <Sparkles className="w-4 h-4" /> 동의하고 보내기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// 이름 가리기를 켰을 때 문제 설명 속 다른 학생 이름도 가린다.
+function maskNames(message: string, students: string[]): string {
+  return students.filter(s => s !== UNKNOWN_STUDENT && s.length >= 2).reduce((m, s) => m.split(s).join('○○○'), message);
+}
+
+function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: IssueSeverity }) {
+  const color = tone === 'error' ? 'text-red-600 dark:text-red-400' : tone === 'warning' ? 'text-amber-600 dark:text-amber-400' : tone === 'info' ? 'text-sky-600 dark:text-sky-400' : 'text-[#1C1917] dark:text-[#F0EBE6]';
+  return (
+    <div className="rounded-lg bg-[#FAF9F7] dark:bg-[#171210] px-3 py-2">
+      <p className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{label}</p>
+      <p className={`text-lg font-bold ${color}`}>{value}</p>
+    </div>
+  );
+}
+
+export default RecordCheckScreen;

@@ -20,7 +20,8 @@ export interface FeatureGroup {
 export const FEATURES_WITHOUT_KEY: FeatureGroup[] = [
   {
     section: '학생기록AI',
-    features: ['학생 메모 보드', '학생 카드'],
+    features: ['학생 메모 보드', '학생 카드', '생기부 오류 점검'],
+    note: '생기부 오류 점검은 키 없이 기기 안에서 점검하고, 선택 기능인 AI 정밀 점검만 키가 필요합니다.',
   },
   {
     section: '교무행정AI',

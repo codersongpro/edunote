@@ -228,8 +228,12 @@ const UsageGuideScreen: React.FC = () => {
                 <li>• <strong>행발생성</strong> — 학생 관찰 내용과 특성을 바탕으로 행동특성 및 종합의견 초안을 생성합니다.</li>
                 <li>• <strong>교과 세특 생성</strong> — 교과 활동, 수행평가, 성취 수준을 바탕으로 교과 세부능력 및 특기사항 문구를 생성합니다.</li>
                 <li>• <strong>학교스포츠클럽</strong> — 스포츠클럽 활동 내용과 참여 태도를 바탕으로 기재 문구를 생성합니다.</li>
-                <li>• <strong>창체 특기사항</strong> — 자율·동아리·봉사·진로 등 창의적 체험활동 특기사항 문구를 생성합니다.</li>
+                <li>• <strong>창체 특기사항</strong> — 자율·자치, 동아리, 진로 등 창의적 체험활동 특기사항 문구를 생성합니다.</li>
               </ul>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">생기부 오류 점검</p>
+              <p className="text-xs leading-relaxed">학교생활기록부 PDF나 나이스 종합일람표(엑셀)를 올리면 빈 영역, 오타·띄어쓰기, 기재요령에 어긋나는 표현, 글자 수 초과, 학생 간 같은 내용을 찾습니다. 파일은 이 기기에서만 읽고 저장하지 않습니다. AI 정밀 점검은 선택 기능이며, 이름을 가린 내용을 확인한 뒤에만 보냅니다.</p>
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">우리반기록</p>

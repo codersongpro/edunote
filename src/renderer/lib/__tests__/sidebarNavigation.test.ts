@@ -54,6 +54,7 @@ describe('getNavigationSection', () => {
     [AppMode.SUBJECT_GENERATOR, 'student'],
     [AppMode.SPORTS_CLUB_GENERATOR, 'student'],
     [AppMode.CREATIVE_ACTIVITY_GENERATOR, 'student'],
+    [AppMode.RECORD_CHECK, 'student'],
     [AppMode.TEACHER_RECORD, 'student'],
     [AppMode.STUDENT_MEMO, 'student'],
     [AppMode.STUDENT_CARD, 'student'],
