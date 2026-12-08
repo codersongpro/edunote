@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, BookOpen, Download, ChevronRight, ClipboardList, AlertTriangle, Info, CheckCircle, MessageCircle, GraduationCap, Presentation, FileText, CalendarSync, ScanSearch, Heart, ExternalLink, Scale, ChevronDown } from 'lucide-react';
+import { Settings, BookOpen, Download, ChevronRight, ClipboardList, AlertTriangle, Info, CheckCircle, MessageCircle, GraduationCap, Presentation, FileText, CalendarSync, ScanSearch, FileSearch, Heart, ExternalLink, Scale, ChevronDown } from 'lucide-react';
 import iconPng from '../assets/icon.png';
 import { API_KEY_UPDATED_EVENT } from '../lib/apiKeyGuide';
 import { EDITION_LABEL } from '../lib/platform';
@@ -12,7 +12,7 @@ interface UpdateInfo {
   releaseUrl: string;
 }
 
-type QuickStartKey = 'chat' | 'record' | 'lesson' | 'docAnalyze' | 'docRefresh' | 'docReview' | 'schoolDoc';
+type QuickStartKey = 'chat' | 'record' | 'recordCheck' | 'lesson' | 'docAnalyze' | 'docRefresh' | 'docReview' | 'schoolDoc';
 
 interface Props {
   onNavigate: (target: 'settings' | 'student' | 'admin' | 'guide') => void;
@@ -23,10 +23,11 @@ interface Props {
 const QUICK_TILES: { key: QuickStartKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'chat', label: '채팅방', icon: MessageCircle },
   { key: 'record', label: '생기부', icon: GraduationCap },
+  { key: 'recordCheck', label: '생기부점검', icon: FileSearch },
   { key: 'lesson', label: '수업자료', icon: Presentation },
   { key: 'docAnalyze', label: '공문요약', icon: ClipboardList },
   { key: 'docRefresh', label: '공문현행화', icon: CalendarSync },
-  { key: 'docReview', label: '오류검토', icon: ScanSearch },
+  { key: 'docReview', label: '공문검토', icon: ScanSearch },
   { key: 'schoolDoc', label: '문서작성', icon: FileText },
 ];
 
@@ -297,7 +298,7 @@ const HomeScreen: React.FC<Props> = ({ onNavigate, onQuickStart }) => {
           {/* 빠른 시작 */}
           <div>
             <p className="text-xs font-bold text-[#A8A29E] dark:text-[#6B5E57] mb-1.5 px-0.5">빠른 시작</p>
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
               {QUICK_TILES.map(t => (
                 <button
                   key={t.key}

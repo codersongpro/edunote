@@ -1636,6 +1636,47 @@ ${buildSuggestionFormat(false, 20)}`;
   });
 };
 
+// 생기부 오류 점검의 AI 정밀 점검. 호출하는 쪽이 이름·개인정보를 가린 글(nodes)만 넘긴다.
+// 학생 이름·번호·파일 이름은 프롬프트에 넣지 않는다.
+export const reviewRecordChunk = async (inputs: {
+  nodes: string[];
+  labels: string[];
+  schoolLevel: SchoolLevel;
+}): Promise<{ suggestions: DocSuggestion[]; model: string }> => {
+  const lines = inputs.nodes.map((node, i) => `[${i}] (${inputs.labels[i] ?? '기타'}) ${JSON.stringify(node)}`).join('\n');
+  const prompt = `
+${getDateContext()}
+여러 학생의 학교생활기록부 기재 내용입니다. 각 노드는 학생 한 명의 한 영역입니다. 문장을 다시 쓰지 말고, 고칠 곳만 제안하세요.
+'학생1', '학생2' 같은 말은 이름을 가린 표시이므로 지적하지 마세요.
+
+[검토 대상 — 노드 번호, (영역), 글자]
+${lines}
+
+[기재요령 핵심 컨텍스트]
+${buildGuidelineContext(inputs.schoolLevel)}
+
+[검토 항목 — 프로그램이 이미 맞춤법 사전·금지어·글자 수·형식을 점검했으므로 사람이 읽어야 알 수 있는 것에 집중하세요]
+1. 기재요령 위반이 돌려 쓴 표현으로 숨어 있는 곳: 대회·수상을 다른 이름으로 쓴 경우, 교외 기관·강사·상호를 짐작할 수 있는 표현, 부모의 직업·지위를 암시하는 표현, 사교육·방과후학교 활동 (severity: error)
+2. 그 영역에 맞지 않는 내용(예: 행동특성 및 종합의견에 교과 성취만 적음, 교과 특기사항에 창체 활동) (warning)
+3. 사전으로 찾기 어려운 오탈자·맞춤법·띄어쓰기, 어색하거나 뜻이 모호한 문장 (error 또는 warning)
+4. 학생의 구체적 행동 없이 평가어만 늘어놓은 문장, 근거 없는 과장 (warning, after에는 과장을 뺀 표현)
+5. 문장 끝맺음이 '~함', '~임' 같은 명사형으로 일관되지 않은 곳 (info)
+- 학생에게 없던 사실을 만들지 마세요. 표현 취향 차이는 제안하지 마세요.
+${UNTRUSTED_CONTENT_RULE}
+
+${buildSuggestionFormat(false, 40)}`;
+
+  let usedModel = '';
+  const raw = await aiGenerate(
+    prompt,
+    '당신은 학교생활기록부 기재요령을 잘 아는 교사 검토자입니다. 기재요령을 기준으로 고칠 곳만 정확히 짚습니다.',
+    { temperature: 0.2, responseJson: true },
+    model => { usedModel = model; },
+  );
+  const parsed = parseJsonObjectFromAiText(raw);
+  return { suggestions: parseSuggestions(parsed.suggestions, inputs.nodes), model: usedModel };
+};
+
 export const askEducationQuestion = async (
   question: string,
   history: Array<{ role: 'user' | 'model'; text: string }>,

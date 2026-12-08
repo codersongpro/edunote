@@ -13,3 +13,9 @@ declare module '*.svg' {
   const src: string;
   export default src;
 }
+
+// Vite의 '?url' 가져오기: 번들에 넣은 파일의 주소 문자열(예: pdf.js 작업자 스크립트)
+declare module '*?url' {
+  const src: string;
+  export default src;
+}
