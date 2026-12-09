@@ -2,13 +2,13 @@
 // PDF는 쪽 모양 그대로 그리고(앱에 든 pdf.js, 기기 안에서만), 엑셀·HWPX·붙여넣기는 원문 글로 보여 준다.
 
 import React from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Info, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, FileText, Info, Loader2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { RecordEntry } from '../lib/recordParse';
 import type { RecordIssue } from '../lib/recordCheck';
 import { SEVERITY_LABELS } from '../lib/recordCheck';
 import { pdfBoxesForRanges, rangesInSource, wholeEntryRanges } from '../lib/recordSource';
 import type { LineRange, PdfMarkBox, RecordSource } from '../lib/recordSource';
-import { loadPdfjs } from '../lib/recordFileReader';
+import { loadPdfjs, pdfjsResourceOptions } from '../lib/recordFileReader';
 
 interface Mark {
   issue: RecordIssue;
@@ -29,6 +29,9 @@ interface Props {
   label: (entry: RecordEntry) => string;
   mask: (text: string) => string;
   initialIssueId?: string | null;
+  /** 선생님이 '오류 아님'으로 표시한 문제(초록색으로 그림) */
+  dismissed?: Set<string>;
+  onToggleDismiss?: (issue: RecordIssue) => void;
   onClose: () => void;
 }
 
@@ -73,7 +76,8 @@ function overlapping(marks: Mark[], target: Mark): Mark[] {
   return marks.filter(m => m.source.id === target.source.id && m.ranges.some(r => target.ranges.some(t => hits(r, t))));
 }
 
-const markClass = (m: Mark, selected: boolean) => {
+const markClass = (m: Mark, selected: boolean, ok = false) => {
+  if (ok) return `bg-emerald-500/20 border-emerald-600 ${m.whole ? 'border-dashed' : ''} border-2 rounded-sm ${selected ? 'ring-4 ring-emerald-600/60 !bg-emerald-500/35' : 'hover:bg-emerald-500/35'}`;
   const tone = m.whole
     ? 'bg-red-500/10 border-red-500 border-dashed'
     : m.issue.severity === 'info' ? 'bg-red-400/15 border-red-400' : 'bg-red-500/25 border-red-600';
@@ -81,13 +85,14 @@ const markClass = (m: Mark, selected: boolean) => {
 };
 
 // ─── PDF 한 쪽 ───
-function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect }: {
+function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect, dismissed }: {
   doc: PdfDoc | null;
   pageIndex: number;
   info: { width: number; height: number };
   marks: Array<{ mark: Mark; box: PdfMarkBox; key: string }>;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  dismissed: Set<string>;
 }) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -135,7 +140,7 @@ function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect }: {
           data-mark={mark.issue.id}
           onClick={() => onSelect(mark.issue.id)}
           aria-label={`${SEVERITY_LABELS[mark.issue.severity]}: ${mark.issue.category}`}
-          className={`absolute ${markClass(mark, selectedId === mark.issue.id)}`}
+          className={`absolute ${markClass(mark, selectedId === mark.issue.id, dismissed.has(mark.issue.id))}`}
           style={{ left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}
         />
       ))}
@@ -149,7 +154,7 @@ type PdfDoc = { getPage: (n: number) => Promise<{
   render: (o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas: HTMLCanvasElement }) => { cancel: () => void; promise: Promise<unknown> };
 }> };
 
-function PdfView({ source, marks, selectedId, onSelect, zoom }: { source: RecordSource; marks: Mark[]; selectedId: string | null; onSelect: (id: string) => void; zoom: number }) {
+function PdfView({ source, marks, selectedId, onSelect, zoom, dismissed }: { source: RecordSource; marks: Mark[]; selectedId: string | null; onSelect: (id: string) => void; zoom: number; dismissed: Set<string> }) {
   const [doc, setDoc] = React.useState<PdfDoc | null>(null);
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => {
@@ -158,7 +163,7 @@ function PdfView({ source, marks, selectedId, onSelect, zoom }: { source: Record
     (async () => {
       try {
         const pdfjs = await loadPdfjs();
-        task = pdfjs.getDocument({ data: source.pdf!.data.slice(), disableFontFace: false }) as unknown as typeof task;
+        task = pdfjs.getDocument({ data: source.pdf!.data.slice(), disableFontFace: false, ...pdfjsResourceOptions() }) as unknown as typeof task;
         const loaded = await task!.promise;
         if (!destroyed) setDoc(loaded as PdfDoc);
       } catch {
@@ -184,14 +189,14 @@ function PdfView({ source, marks, selectedId, onSelect, zoom }: { source: Record
   return (
     <div className="mx-auto space-y-4" style={{ width: `${zoom * 100}%`, maxWidth: `${880 * zoom}px` }}>
       {source.pdf!.pages.map((info, k) => (
-        <PdfPageView key={`${k}-${zoom}`} doc={doc} pageIndex={k} info={info} marks={byPage.get(k) ?? []} selectedId={selectedId} onSelect={onSelect} />
+        <PdfPageView key={`${source.id}-${k}-${zoom}`} doc={doc} pageIndex={k} info={info} marks={byPage.get(k) ?? []} selectedId={selectedId} onSelect={onSelect} dismissed={dismissed} />
       ))}
     </div>
   );
 }
 
 // ─── 글 원문(엑셀·HWPX·TXT·붙여넣기) ───
-function TextView({ source, marks, selectedId, onSelect, zoom }: { source: RecordSource; marks: Mark[]; selectedId: string | null; onSelect: (id: string) => void; zoom: number }) {
+function TextView({ source, marks, selectedId, onSelect, zoom, dismissed }: { source: RecordSource; marks: Mark[]; selectedId: string | null; onSelect: (id: string) => void; zoom: number; dismissed: Set<string> }) {
   const byLine = React.useMemo(() => {
     const map = new Map<number, Array<{ mark: Mark; from: number; to: number }>>();
     for (const mark of marks) for (const r of mark.ranges) map.set(r.line, [...(map.get(r.line) ?? []), { mark, from: r.from, to: r.to }]);
@@ -209,7 +214,7 @@ function TextView({ source, marks, selectedId, onSelect, zoom }: { source: Recor
           const text = line.text.slice(s.from, s.to) || ' ';
           parts.push(
             <button key={`${s.mark.issue.id}-${s.from}`} type="button" data-mark={s.mark.issue.id} onClick={() => onSelect(s.mark.issue.id)}
-              className={`inline px-0.5 text-left text-red-800 dark:text-red-200 font-medium ${markClass(s.mark, selectedId === s.mark.issue.id)}`}>
+              className={`inline px-0.5 text-left font-medium ${dismissed.has(s.mark.issue.id) ? 'text-emerald-800 dark:text-emerald-200' : 'text-red-800 dark:text-red-200'} ${markClass(s.mark, selectedId === s.mark.issue.id, dismissed.has(s.mark.issue.id))}`}>
               {text}
             </button>,
           );
@@ -227,7 +232,9 @@ function TextView({ source, marks, selectedId, onSelect, zoom }: { source: Recor
   );
 }
 
-const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, originalTexts, label, mask, initialIssueId, onClose }) => {
+const NONE = new Set<string>();
+
+const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, originalTexts, label, mask, initialIssueId, dismissed = NONE, onToggleDismiss, onClose }) => {
   const marks = React.useMemo(() => buildMarks(sources, entries, issues, originalTexts), [sources, entries, issues, originalTexts]);
   const [selectedId, setSelectedId] = React.useState<string | null>(initialIssueId && marks.some(m => m.issue.id === initialIssueId) ? initialIssueId : marks[0]?.issue.id ?? null);
   const selected = marks.find(m => m.issue.id === selectedId) ?? null;
@@ -247,6 +254,14 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
     setSourceId(mark.source.id);
     if (open) setDetailOpen(true);
   }, [marks]);
+  // 다른 파일(학생)을 고르면 그 파일의 첫 오류로 옮기고, 오류가 없으면 파일만 바꾼다.
+  const changeSource = (id: string) => {
+    setSourceId(id);
+    const first = marks.find(m => m.source.id === id);
+    setSelectedId(first?.issue.id ?? null);
+    setDetailOpen(false);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
   const move = React.useCallback((step: number) => {
     if (marks.length === 0) return;
     const next = marks[(index + step + marks.length) % marks.length];
@@ -275,7 +290,8 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
 
   const group = selected ? overlapping(marks, selected) : [];
   const counts = { error: 0, warning: 0, info: 0 };
-  for (const m of marks) counts[m.issue.severity]++;
+  for (const m of marks) if (!dismissed.has(m.issue.id)) counts[m.issue.severity]++;
+  const okCount = marks.filter(m => dismissed.has(m.issue.id)).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="record-source-title">
@@ -285,7 +301,7 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
             <FileText className="w-4 h-4 text-red-600" /> 원문에서 오류 보기
           </h2>
           {sources.length > 1 && (
-            <select value={source?.id} onChange={e => setSourceId(e.target.value)} aria-label="원문 파일" className="max-w-[12rem] px-2 py-1 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-xs text-[#1C1917] dark:text-[#F0EBE6]">
+            <select value={source?.id} onChange={e => changeSource(e.target.value)} aria-label="원문 파일" className="max-w-[12rem] px-2 py-1 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-xs text-[#1C1917] dark:text-[#F0EBE6]">
               {sources.map(s => <option key={s.id} value={s.id}>{s.fileName} ({marks.filter(m => m.source.id === s.id).length})</option>)}
             </select>
           )}
@@ -301,15 +317,15 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
           </div>
           <button type="button" aria-label="닫기" onClick={onClose} className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"><X className="w-4 h-4" /></button>
           <p className="basis-full text-[11px] text-[#78716C] dark:text-[#9C8F87]">
-            붉은 표시를 누르면 자세한 내용이 나옵니다. 고쳐야 함 {counts.error} · 확인 필요 {counts.warning} · 참고 {counts.info}. 원문은 이 기기에서만 그리며 저장하지 않습니다. 원문 속 이름은 가리지 않으니 화면 공유에 주의해 주세요.
+            붉은 표시를 누르면 자세한 내용이 나오고, 오류가 아니면 「오류 아님」을 눌러 초록색으로 바꿀 수 있습니다. 고쳐야 함 {counts.error} · 확인 필요 {counts.warning} · 참고 {counts.info}{okCount ? ` · 오류 아님 ${okCount}` : ''}. 원문은 이 기기에서만 그리며 저장하지 않습니다. 원문 속 이름은 가리지 않으니 화면 공유에 주의해 주세요.
           </p>
         </header>
 
         <div ref={scrollRef} className="flex-1 overflow-auto px-2 sm:px-6 py-4 pb-48">
           {!source ? <p className="p-6 text-sm">원문이 없습니다.</p>
             : source.kind === 'pdf' && source.pdf
-              ? <PdfView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />
-              : <TextView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />}
+              ? <PdfView key={source.id} source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} dismissed={dismissed} />
+              : <TextView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} dismissed={dismissed} />}
           {marks.length === 0 && <p className="mt-4 text-center text-sm text-[#57534E] dark:text-[#C4B8B0]">지금 조건에 맞는 오류가 없습니다.</p>}
         </div>
 
@@ -323,14 +339,24 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
               {group.map(m => {
                 const i = m.issue;
                 const excerpt = i.start !== undefined && i.end !== undefined ? m.entry.text.slice(i.start, i.end) : '';
-                const Icon = i.severity === 'info' ? Info : AlertTriangle;
+                const ok = dismissed.has(i.id);
+                const Icon = ok ? CheckCircle2 : i.severity === 'info' ? Info : AlertTriangle;
+                const current = i.id === selected.issue.id;
                 return (
-                  <li key={i.id} className={`flex gap-2 rounded-lg p-2.5 ${i.id === selected.issue.id ? 'bg-red-50 dark:bg-red-950/40 ring-1 ring-red-300 dark:ring-red-800' : 'bg-[#FAF9F7] dark:bg-[#171210]'}`}>
-                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${i.severity === 'error' ? 'text-red-600' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
+                  <li key={i.id} className={`flex gap-2 rounded-lg p-2.5 ${ok ? `bg-emerald-50 dark:bg-emerald-950/30 ${current ? 'ring-1 ring-emerald-300 dark:ring-emerald-800' : ''}` : current ? 'bg-red-50 dark:bg-red-950/40 ring-1 ring-red-300 dark:ring-red-800' : 'bg-[#FAF9F7] dark:bg-[#171210]'}`}>
+                    <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${ok ? 'text-emerald-600' : i.severity === 'error' ? 'text-red-600' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
                     <div className="min-w-0 flex-1 text-sm">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${BADGE[i.severity]}`}>{SEVERITY_LABELS[i.severity]}</span>
+                        {ok
+                          ? <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">오류 아님</span>
+                          : <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${BADGE[i.severity]}`}>{SEVERITY_LABELS[i.severity]}</span>}
                         <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}</span>
+                        {onToggleDismiss && (
+                          <button type="button" onClick={() => onToggleDismiss(i)} aria-pressed={ok}
+                            className={`ml-auto flex items-center gap-1 text-[11px] px-2 py-1 rounded-md whitespace-nowrap ${ok ? 'border border-[#E7E5E4] dark:border-[#2E2822] text-[#57534E] dark:text-[#C4B8B0]' : 'border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'}`}>
+                            {ok ? <><RotateCcw className="w-3 h-3" /> 되돌리기</> : <><Check className="w-3 h-3" /> 오류 아님</>}
+                          </button>
+                        )}
                       </div>
                       <p className="mt-1 leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{mask(i.message)}</p>
                       {excerpt && (

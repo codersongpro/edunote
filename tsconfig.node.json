@@ -1,5 +1,5 @@
 {
-  "include": ["electron.vite.config.*", "src/main/**/*", "src/preload/**/*"],
+  "include": ["electron.vite.config.*", "vite.pdfjs-assets.ts", "src/main/**/*", "src/preload/**/*"],
   "exclude": ["src/main/__tests__"],
   "compilerOptions": {
     "composite": true,

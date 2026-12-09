@@ -6,7 +6,7 @@ import { SchoolLevel } from '../types';
 import { findGuidelineViolations } from './guidelineCompliance';
 import { ALLOWED_ENGLISH, AREA_KIND_LABELS, BANNED_LANGUAGE_TESTS, officialByteLimit } from './recordGuidelines';
 import type { RecordAreaKind } from './recordGuidelines';
-import { UNKNOWN_STUDENT } from './recordParse';
+import { UNKNOWN_STUDENT, classifyArea } from './recordParse';
 import type { RecordEntry } from './recordParse';
 import { getByteLength } from './textLength';
 
@@ -69,7 +69,7 @@ const TYPO_PAIRS: Array<[RegExp, string]> = [
 const SPACING_PAIRS: Array<[RegExp, string]> = [
   [/할때(?=[^가-힣]|$|[는도마])/g, '할 때'], [/볼때(?=[^가-힣]|$|[는도마])/g, '볼 때'], [/할줄/g, '할 줄'],
   [/하는것(?=[이을은도])/g, '하는 것'], [/한것(?=[이을은도])/g, '한 것'], [/것같/g, '것 같'],
-  [/할뿐(?=[만아])/g, '할 뿐'], [/뿐만아니라/g, '뿐만 아니라'], [/뿐 만 아니라/g, '뿐만 아니라'],
+  [/자신있/g, '자신 있'], [/관심있/g, '관심 있'], [/할뿐(?=[만아])/g, '할 뿐'], [/뿐만아니라/g, '뿐만 아니라'], [/뿐 만 아니라/g, '뿐만 아니라'],
 ];
 
 const PLACEHOLDER_RE = /0000\.00\.00\.?|○○|◯◯|△△|□□|(?<![A-Za-z])(?:OO|XX)(?![A-Za-z])|\*\*|\{\{[^}]*\}\}|\[(?:이름|학생|학생명|활동명|과목)\]|학생\s?\d+(?=[이가은는을의\s,.]|$)|홍길동/g;
@@ -194,8 +194,14 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
     const end = m.index + m[0].length - 1;
     out.push(issue(entry, 'info', '누락', `문장이 '${m[1]}'(으)로 끝나 서술어가 빠진 것 같습니다. '~함', '~임'처럼 끝맺었는지 확인해 주세요.`, { start: m.index, end }));
   });
+  // 사교육(학원·과외) 관련 내용은 기록하지 않는다.
+  eachMatch(text, /[가-힣]{1,8}\s?학원(?=[에을이의서]|\s|$)|과외\s?(?:수업|선생)|(?:태권도|검도|합기도)\s?장(?=[에을이의]|\s)/g, m => {
+    out.push(issue(entry, 'warning', '기재 금지', `사교육(학원·과외) 관련 내용은 쓰지 않습니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length }));
+  });
+  // 물결표(~)는 숫자 범위(3~4명)가 아니면 쓰지 않는다.
+  eachMatch(text, /(?<!\d\s?)~(?!\s?\d)/g, m => out.push(issue(entry, 'info', '영문·특수문자', '물결표(~)는 쓰지 않는 것이 좋습니다.', { start: m.index, end: m.index + 1 })));
   // 순위·입상 표현: 대회·행사 이름을 바꿔 써도 순위가 남아 있으면 기재 금지 대상일 수 있다.
-  eachMatch(text, /\d{1,2}\s?(?:등|위)(?=[을를으로에이가\s,.]|$)|우승|준우승|입상|입선|장려상|최우수|은상|동상/g, m => {
+  eachMatch(text, /\d{1,2}\s?(?:등|위)(?=[을를으로에이가\s,.]|$)|우승|준우승|입상|입선|장려상|최우수|은상|(?<!활)동상/g, m => {
     out.push(issue(entry, 'warning', '기재 금지', `순위·입상 표현이 있습니다(${m[0]}). 대회·행사 결과라면 기재할 수 없습니다.`, { start: m.index, end: m.index + m[0].length }));
   });
 
@@ -205,6 +211,9 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
     const upper = word.toUpperCase();
     if (ALLOWED_ENGLISH.has(word) || ALLOWED_ENGLISH.has(upper) || BANNED_LANGUAGE_TESTS.includes(upper)) return;
     if (/^\d/.test(text[m.index - 1] ?? '') || /\d/.test(text[m.index - 1] ?? '')) return; // 3cm, 10kg 같은 단위
+    // 대학명(KAIST 등)은 '기재 금지'에서 따로 알린다. 수식 속 문자(y=x, 2a+b)는 영문 낱말이 아니다.
+    if (/^(?:KAIST|POSTECH|UNIST|GIST|DGIST)$/i.test(word)) return;
+    if (word.length <= 2 && /[=+×÷<>^/*-]/.test(`${text[m.index - 1] ?? ''}${text[m.index + word.length] ?? ''}`)) return;
     out.push(issue(entry, 'warning', '영문·특수문자', `영문은 원칙적으로 쓰지 않습니다(고유명사·일반화된 약어 제외): ${word}`, { start: m.index, end: m.index + word.length }));
   });
   eachMatch(text, BULLET_RE, m => {
@@ -252,7 +261,7 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
     out.push(issue(entry, 'warning', '누락', `내용이 매우 짧습니다(${text.replace(/\s/g, '').length}자). 빠진 내용이 없는지 확인해 주세요.`));
   }
   // 오타: 같은 낱말이 연달아 나옴, 조사 겹침
-  eachMatch(text, /(?<![가-힣])([가-힣]{2,})\s+\1(?![가-힣])/g, m => out.push(issue(entry, 'warning', '오타·맞춤법', `같은 낱말이 연달아 있습니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length, replacement: m[1] })));
+  eachMatch(text, /(?<![가-힣])([가-힣]{2,})\s+\1(?![가-힣])/g, m => classifyArea(m[1]) !== 'other' ? undefined : out.push(issue(entry, 'warning', '오타·맞춤법', `같은 낱말이 연달아 있습니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length, replacement: m[1] })));
   eachMatch(text, /[가-힣](을을|를를|에서에서|으로으로|하고하고)/g, m => out.push(issue(entry, 'warning', '오타·맞춤법', `조사가 겹쳐 있습니다: ${m[0]}`, { start: m.index + 1, end: m.index + m[0].length, replacement: m[1].slice(0, m[1].length / 2) })));
   eachMatch(text, /,(?=[가-힣A-Za-z])/g, m => out.push(issue(entry, 'info', '띄어쓰기·부호', '쉼표 뒤에 빈칸이 없습니다.', { start: m.index, end: m.index + 1, replacement: ', ' })));
 

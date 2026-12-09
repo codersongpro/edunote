@@ -55,9 +55,9 @@ const notifyTemporaryApiError = (error: unknown) => {
 };
 
 // 텍스트형 결과(학생기록·QA·업무기록)의 출력 토큰 상한.
-// 폭주 방지용이며, 2.5 계열 모델의 내부 사고(thinking) 토큰도 이 상한에
-// 포함되므로 실제 필요량(약 1,500 토큰)보다 넉넉하게 둔다.
-const TEXT_OUTPUT_TOKEN_LIMIT = 8192;
+// 폭주 방지용이다. 최신 모델은 내부 사고(thinking) 토큰도 이 상한에 포함하므로,
+// 실제 필요량(약 1,500 토큰)보다 훨씬 넉넉하게 둬야 상한에 걸려 같은 생성을 두 번 하지 않는다.
+const TEXT_OUTPUT_TOKEN_LIMIT = 32768;
 
 // onModel(선택)이 주어지면 실제로 성공한 모델명을 콜백으로 알려준다.
 // 대부분의 호출부는 이 값이 필요 없어 생략하며, 기존과 동일하게 문자열만 반환받는다.
@@ -1180,7 +1180,7 @@ ${isReplyMode ? '[형식] 받은 메시지 내용을 인지하고 자연스럽�
         SYSTEM_INSTRUCTION,
         {
           temperature: 0.1,
-          maxOutputTokens: 4096,
+          maxOutputTokens: 16384,
           useSearchGrounding: true,
           requireSearchGrounding: true,
         },

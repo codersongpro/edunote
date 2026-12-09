@@ -17,7 +17,7 @@ export interface VerifiedModelPolicy {
   paid: boolean;
   stable: boolean;
   generative: boolean;
-  // 유료 모드의 기존 품질 우선순위. 무료 자격 판정에는 사용하지 않는다.
+  // 이전 유료 모드 품질 우선순위(참고용). 지금은 빠른 모델 우선 순서를 쓴다.
   paidPriority?: number;
   // 무료 모드에서 한도 초과에 대비해 마지막 후보로 두는 검증된 경량 모델.
   liteSafety?: boolean;
@@ -55,29 +55,43 @@ export function modelVersionOrder(name: string): number | null {
 
 const isLiteName = (name: string) => /-lite$/.test(name);
 
-// 검증 목록에 없지만, 검증된 무료 모델 중 가장 새 모델보다 나중에 나온 정식 일반 모델.
+// 검증 목록에 없지만, 같은 계열(Lite / 일반)에서 검증된 가장 새 모델보다 나중에 나온 정식 일반 모델.
+// Lite는 Lite끼리, 일반 모델은 일반 모델끼리 비교한다(예: gemini-3.8-flash-lite는 3.5-flash-lite보다 새 Lite).
 // 오래된 미등재 모델(사용 중단 예정 등)은 고르지 않는다.
 export function discoverNewFreeModels(
   availableNames: string[],
   policy: readonly VerifiedModelPolicy[] = VERIFIED_GENERAL_MODELS,
 ): string[] {
   const known = new Set(policy.map(model => model.name));
-  const newestVerified = Math.max(0, ...policy.filter(model => model.free && model.stable).map(model => model.releaseOrder));
+  const verifiedFree = policy.filter(model => model.free && model.stable);
+  const newestOf = (lite: boolean) => Math.max(0, ...verifiedFree
+    .filter(model => isLiteName(model.name) === lite)
+    .map(model => modelVersionOrder(model.name) ?? 0));
+  const newestLite = newestOf(true);
+  const newestFull = newestOf(false);
   return [...new Set(availableNames.map(name => name.replace(/^models\//, '')))]
     .filter(name => !known.has(name))
     .map(name => ({ name, order: modelVersionOrder(name) }))
-    .filter((item): item is { name: string; order: number } => item.order !== null && item.order > newestVerified)
-    .sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)))
+    .filter((item): item is { name: string; order: number } =>
+      item.order !== null && item.order > (isLiteName(item.name) ? newestLite : newestFull))
+    .sort(fastestFirst)
     .map(item => item.name);
+}
+
+// 빠른 모델 우선: Lite를 일반 모델보다 먼저, 같은 계열 안에서는 최신 버전부터.
+function fastestFirst(a: { name: string; order: number }, b: { name: string; order: number }): number {
+  return Number(isLiteName(b.name)) - Number(isLiteName(a.name)) || b.order - a.order;
 }
 
 // 자동 탐색으로 시도해 볼 새 모델 수의 상한. 같은 세대에 유료 전용 모델이 여럿 나와도
 // (예: gemini-4-argon·carbon·neon·hydrogen) 무료 모델을 놓치지 않을 만큼만 둔다.
 const MAX_AUTO_CANDIDATES = 4;
 
-// 무료 모드 후보 순서: 자동 탐색한 새 모델(시험) → 검증된 무료 모델(최신 우선, Lite는 안전판).
-// 새 모델은 유료 전용일 수 있으므로 검증된 후보 자리를 빼앗지 않게 앞에 덧붙이기만 한다.
-// 유료 전용이면 첫 실패 때 하루 동안 빠지므로, 다음 요청부터는 검증된 모델로 바로 간다.
+// 무료 모드 후보 순서(빠른 모델 우선):
+//   가장 새 Lite(자동 탐색 포함) → 다음 Lite → 가장 새 일반 모델(자동 탐색 포함) → 다음 일반 모델.
+// Lite는 응답이 빠르고 무료 한도도 넉넉해 생성 대기 시간을 줄인다. Lite가 한도에 걸리거나
+// 결과를 내지 못하면 일반 모델로 넘어가 결과물을 끝까지 만든다.
+// 새 모델은 유료 전용일 수 있으므로 검증된 후보 자리를 빼앗지 않게 덧붙이기만 한다.
 export function selectFreeModels(
   availableNames: string[],
   policy: readonly VerifiedModelPolicy[] = VERIFIED_GENERAL_MODELS,
@@ -86,20 +100,15 @@ export function selectFreeModels(
   const normalized = new Set(availableNames.map(name => name.replace(/^models\//, '')));
   const verified = policy
     .filter(model => normalized.has(model.name) && model.stable && model.generative && model.free)
-    .map(model => ({ name: model.name, order: model.releaseOrder }))
-    .sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)));
-
-  const verifiedChain = verified.slice(0, MAX_CHAIN_LENGTH - 1).map(item => item.name);
-  // 한도가 넉넉한 검증된 Lite를 마지막 안전판으로 둔다.
-  const lite = verified.filter(item => isLiteName(item.name))[0];
-  if (lite && !verifiedChain.includes(lite.name)) verifiedChain.push(lite.name);
-  for (const item of verified) {
-    if (verifiedChain.length >= MAX_CHAIN_LENGTH) break;
-    if (!verifiedChain.includes(item.name)) verifiedChain.push(item.name);
-  }
+    .map(model => ({ name: model.name, order: modelVersionOrder(model.name) ?? model.releaseOrder }));
+  const verifiedLite = verified.filter(item => isLiteName(item.name)).sort(fastestFirst).slice(0, 2).map(item => item.name);
+  const verifiedFull = verified.filter(item => !isLiteName(item.name)).sort(fastestFirst).slice(0, 2).map(item => item.name);
 
   const auto = includeAuto ? discoverNewFreeModels(availableNames, policy).slice(0, MAX_AUTO_CANDIDATES) : [];
-  return { chain: [...auto, ...verifiedChain], autoDiscovered: auto };
+  const autoLite = auto.filter(isLiteName);
+  const autoFull = auto.filter(name => !isLiteName(name));
+  const chain = [...new Set([...autoLite, ...verifiedLite, ...autoFull, ...verifiedFull])];
+  return { chain, autoDiscovered: auto };
 }
 
 // 무료 등급에서 아예 제공하지 않는 모델의 한도 오류("limit: 0").
@@ -114,7 +123,7 @@ export function buildModelChain(preference: readonly string[], availableNames: s
   return preference.filter(model => normalized.has(model)).slice(0, MAX_CHAIN_LENGTH);
 }
 
-// 검증 목록 안에서만 고른다. 무료 모드는 selectFreeModels와 같은 순서(최신 우선, Lite는 안전판)다.
+// 검증 목록 안에서만 고른다. 무료 모드는 selectFreeModels와 같은 순서(빠른 Lite 우선)다.
 export function selectVerifiedModels(
   tier: ApiTier,
   availableNames: string[],
@@ -129,9 +138,8 @@ export function selectVerifiedModels(
       model.generative &&
       model.paid,
     )
-    .sort((a, b) =>
-      (a.paidPriority ?? Number.MAX_SAFE_INTEGER) - (b.paidPriority ?? Number.MAX_SAFE_INTEGER) || b.releaseOrder - a.releaseOrder,
-    );
+    // 유료 모드도 빠른 모델 우선: Lite → 일반 Flash, 같은 계열은 최신부터.
+    .sort((a, b) => Number(isLiteName(b.name)) - Number(isLiteName(a.name)) || b.releaseOrder - a.releaseOrder);
   return eligible.slice(0, MAX_CHAIN_LENGTH).map(model => model.name);
 }
 
