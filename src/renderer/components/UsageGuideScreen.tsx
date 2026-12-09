@@ -8,6 +8,7 @@ import {
   ChevronUp,
   ExternalLink,
   FileText,
+  Globe,
   Key,
   Presentation,
   Settings,
@@ -120,14 +121,26 @@ const UsageGuideScreen: React.FC = () => {
           </div>
         </Section>
 
+        <Section title="PC 버전과 웹 버전" icon={<Globe className="w-4 h-4 text-sky-500" />}>
+          <p className="text-xs leading-relaxed">EduNote는 Windows용 PC 버전(exe)과 설치 없이 브라우저에서 쓰는 웹 버전이 있습니다. 두 버전은 화면과 메뉴가 같고 같은 번호로 함께 업데이트됩니다. 사이드바와 도움말의 버전 옆에 <strong>PC / 웹</strong> 표시가 나옵니다.</p>
+          <ul className="text-xs space-y-1.5 ml-3 mt-1">
+            <li>• <strong>저장 위치</strong> — 웹 버전의 설정·학생 자료·API 키는 사용하는 브라우저 안에만 저장되고 EduNote 서버로 보내지 않습니다. AI 요청은 브라우저에서 Google Gemini로 바로 보냅니다.</li>
+            <li>• <strong>파일 저장</strong> — 크롬·엣지는 저장 위치 선택 창이 열리고 그 밖의 브라우저는 다운로드 폴더에 저장됩니다. PDF는 인쇄 창에서 「PDF로 저장」을 고릅니다.</li>
+            <li>• <strong>웹 버전에 없는 기능</strong> — 저장 폴더 지정과 자동 정기 백업은 PC 버전에만 있습니다. 웹 버전은 「전체 자료 백업」으로 파일을 내려받아 보관해 주세요. 백업 파일은 두 버전에서 서로 불러올 수 있습니다.</li>
+            <li>• <strong>공용 PC</strong> — 설정의 「이 브라우저의 데이터」에서 API 키를 기억할지 정하고 다 쓴 뒤 데이터를 한 번에 지울 수 있습니다.</li>
+            <li>• <strong>휴대폰·태블릿</strong> — 화면 폭이 좁으면 위쪽 <strong>☰</strong> 버튼으로 메뉴를 엽니다. 입력 칸과 결과는 위아래로 이어지고 생성을 시작하면 결과 위치로 이동합니다.</li>
+          </ul>
+        </Section>
+
         <Section title="개인정보보호와 저장 방식" icon={<AlertTriangle className="w-4 h-4 text-emerald-500" />}>
           <ul className="text-xs space-y-2 leading-relaxed text-[#78716C] dark:text-[#9C8F87]">
-            <li>• 기본 정보, 학생 명단, 학생 메모, 생성 이력, 나만의 자료실 등 앱 자료는 암호화 없이 이 컴퓨터에 저장됩니다.</li>
+            <li>• 기본 정보, 학생 명단, 학생 메모, 생성 이력, 나만의 자료실 등 앱 자료는 암호화 없이 이 컴퓨터(웹 버전은 이 브라우저)에 저장됩니다.</li>
             <li>• 백업 파일에도 위 자료가 암호화 없이 포함되니 USB·클라우드 보관 시 주의하세요. Gemini API 키만 예외로 암호화 보관되며 백업에 포함되지 않습니다.</li>
             <li>• 저장된 API 키는 보안상 화면에 다시 표시하지 않으며, 변경할 때만 새 키를 입력합니다.</li>
             <li>• 개인정보 보호 모드를 켜면 AI에게 보내기 전 학생 이름을 임시 표현으로 바꾸고 결과에서 되돌립니다. 다만 이름만 가려질 뿐 상담 내용 등 다른 정보는 그대로 전송되며, 성적 파일·사진 분석 등 일부 기능에는 적용되지 않습니다.</li>
             <li>• 학생·학부모·교직원의 연락처, 주민등록번호, 건강 정보 등 민감정보는 꼭 필요한 경우가 아니면 입력하지 마세요.</li>
             <li>• 무료 등급 API 키는 입력 내용이 구글의 서비스 개선에 활용될 수 있습니다. 유료 등급은 그렇지 않습니다.</li>
+            <li>• 생기부 오류 점검과 반편성은 파일을 이 기기 안에서만 읽습니다. 생기부 오류 점검의 AI 정밀 점검만 동의를 받은 뒤 이름을 가린 기록 본문을 보냅니다.</li>
           </ul>
         </Section>
 
@@ -174,6 +187,10 @@ const UsageGuideScreen: React.FC = () => {
               <p className="text-xs leading-relaxed">공문 내용이나 파일, 스크린샷을 넣으면 핵심 요약, 해야 할 일, 마감/제출 정보, 발신/담당 정보를 정리합니다. 결과 화면에서 Google Calendar 일정 작성 화면을 바로 열거나 .ics 파일로 저장할 수 있습니다.</p>
             </div>
             <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">공문 할일 · 공문 보관함</p>
+              <p className="text-xs leading-relaxed">공문요약·업무추출 결과에서 「할일로 저장」을 누르면 업무와 마감일이 공문 할일에 저장되고 마감일 순으로 D-day와 제출물 준비·제출 여부를 관리합니다. 공문 보관함에는 중요한 공문의 캡처 이미지·첨부파일을 분류해 보관하고 검색합니다.</p>
+            </div>
+            <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">전년도 공문 현행화</p>
               <p className="text-xs leading-relaxed">작년 공문·계획서(HWPX 권장, PDF·캡처도 가능)를 올리고 기준·목표 학년도를 고르면 학년도·날짜를 옮기고 요일을 다시 계산합니다. "올해 바뀐 내용"을 적으면 해당 위치에 반영할 곳을 제안하고, 웹 검색을 켜면 근거 법령·지침이 바뀌었는지 찾아 「확인 필요」로 표시합니다. "관련·근거·시행" 줄의 과거 날짜는 그대로 둡니다.</p>
               <p className="text-xs leading-relaxed mt-1">본문에 바뀌는 곳이 하이라이트되고, 누르면 이유를 보고 반영 여부를 고를 수 있습니다. 옮긴 날짜가 주말이면 작년과 같은 요일의 가까운 평일로 바꾸고, 작년에도 주말에 열린 행사는 그대로 둡니다(공휴일은 직접 확인). HWPX는 「서식 유지」로 원본 표·서식을 그대로 둔 채 글자만 바꾸거나, 「문서작성기 방식」으로 새로 만들어 저장합니다. 「오류 검토로 보내기」로 바로 검토를 이어갈 수 있습니다.</p>
@@ -188,6 +205,20 @@ const UsageGuideScreen: React.FC = () => {
               <p className="text-xs leading-relaxed">공문서, 계획서, 연수자료, 보고서, 품의서, 회의록, 홍보자료, 가정통신문, 문자&소통메시지, 공고문을 생성합니다. 필요한 경우 참고 자료 파일이나 스크린샷도 함께 넣을 수 있습니다.</p>
               <p className="text-xs leading-relaxed mt-1">연수자료는 계획서의 내용 구성이 아니라 1. → 가. → 1) → 가) 말머리 체계만 따릅니다. 제목·기관명·충실한 연수 내용은 항상 만들고, 상황별 사례와 판단·실제 대응 절차·현장 체크리스트·근거 자료는 사용자가 체크한 경우에만 개조식·명사형 문체로 작성합니다. 말머리 단계는 글자 크기와 들여쓰기로도 구분되어(대항목 16pt 굵게 → 중항목 13pt → 소항목 12.5pt → 세항목 12pt, 아래 단계일수록 더 들여쓰기) 화면과 저장 결과에 그대로 나타납니다.</p>
               <p className="text-xs leading-relaxed mt-1">교육 주제 옆 검색 버튼을 누르면 교육부·교육청 등 공공기관 사이트(go.kr)만 골라 검색한 결과가 별도 창으로 열립니다. 받은 자료를 참고 자료로 첨부하면 그대로 반영됩니다. "웹 검색으로 최신 자료 참조"를 켜면 AI가 직접 웹을 검색해 근거를 확인하고 참고한 자료 목록을 결과 화면에 표시합니다(검색 건수만큼 요금이 추가되어 기본은 꺼짐, 유료 키 권장).</p>
+              <p className="text-xs leading-relaxed mt-1">공문·계획서·보고서는 「공문서 작성 규정」 표기를 따릅니다. 날짜는 <span className="font-mono">2026. 3. 4.(수)</span>, 시간은 <span className="font-mono">15:00</span>, 금액은 <span className="font-mono">금500,000원(금오십만원)</span>처럼 씁니다. 담당자·연락처·제출 마감 일시처럼 선생님만 아는 정보는 <span className="font-mono">[담당자]</span>처럼 비워 둡니다.</p>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">양식 인쇄</p>
+              <p className="text-xs leading-relaxed">일기·독서감상문, 학급 회의록, 1인 1역할, 연수 등록부 같은 종이 양식을 화면에서 채운 뒤 A4 PDF로 저장·인쇄합니다. API 키 없이 쓸 수 있습니다.</p>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">간단 번역</p>
+              <p className="text-xs leading-relaxed">짧은 안내 글을 여러 언어로 번역합니다. 날짜·시간·기관명·지명은 번역 언어의 표기로 바꾸고 기관명과 지명은 처음 나올 때 원문을 괄호로 함께 적습니다.</p>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">반편성</p>
+              <p className="text-xs leading-relaxed">학년말 명단(xlsx·csv)을 올리면 편성안 3개(균형형·학업 균형형·새 친구 구성형)를 만들어 비교합니다. 반별 인원, 분리 요청, 같은 반 희망, 쌍생아, 고정반·제외반을 지키고 성비·전학년 반·생활지도·학업 수준을 고르게 맞춥니다.</p>
+              <p className="text-xs leading-relaxed mt-1">학생을 끌어다 옮기거나 자물쇠로 고정한 뒤 나머지만 다시 다듬을 수 있고 엑셀로 저장한 파일을 다시 올리면 배정반을 그대로 불러옵니다. AI를 쓰지 않으며 학생 정보는 기기 밖으로 나가지 않습니다. 끝나면 「모두 지우기」로 지워 주세요.</p>
             </div>
           </div>
         </Section>
@@ -198,6 +229,7 @@ const UsageGuideScreen: React.FC = () => {
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">수업자료 생성</p>
               <p className="text-xs leading-relaxed">학년, 교과, 성취기준, 단원, 주제를 입력해 슬라이드, 워크시트, 퀴즈 앱, 수업 계획서, 교육용 게임 HTML을 생성합니다. 퀴즈와 게임은 시작 버튼이 포함된 단일 HTML 파일로 저장할 수 있습니다.</p>
+              <p className="text-xs leading-relaxed mt-1">워크시트·평가지·퀴즈 결과 위의 <strong>문항 점검</strong> 패널이 정답 번호 쏠림, 정답 보기만 긴 문항, 강조 없는 부정 질문, 배점 합계, 학년에 비해 긴 문장을 알려 줍니다. <strong>AI로 다시 풀어 검증</strong>을 누르면 AI가 정답을 뺀 문항을 다시 풀어 정답이 다르거나 답이 둘 이상인 문항을 찾습니다.</p>
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">수업 도구</p>
@@ -205,6 +237,7 @@ const UsageGuideScreen: React.FC = () => {
               <ul className="text-xs mt-1 space-y-1 ml-3">
                 <li>• <strong>QR 메이커</strong> — 수업 링크, 안내 자료, 활동 페이지 주소를 QR 코드로 만들어 저장하거나 복사합니다.</li>
                 <li>• <strong>럭키드로우</strong> — 설정에 저장한 학생 명단을 활용해 오늘의 주인공, 발표자, 칭찬 릴레이 대상을 선정합니다.</li>
+                <li>• <strong>채팅방</strong> — QR코드로 학생이 휴대폰에서 들어오는 수업용 채팅방을 엽니다.</li>
               </ul>
             </div>
             <div>
@@ -219,7 +252,7 @@ const UsageGuideScreen: React.FC = () => {
           <div className="space-y-3">
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">학생기록AI 챗봇</p>
-              <p className="text-xs leading-relaxed">학생 기록 작성 기준, 기재 가능/불가 표현, 문장 개선 방향을 질문할 수 있습니다.</p>
+              <p className="text-xs leading-relaxed">학생 기록 작성 기준, 기재 가능/불가 표현, 문장 개선 방향을 질문할 수 있습니다. 챗봇과 생성기는 2026학년도 학교생활기록부 기재요령(초·중·고)을 기준으로 합니다.</p>
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">생기부도우미</p>
@@ -249,6 +282,7 @@ const UsageGuideScreen: React.FC = () => {
                 <li>• <strong>상담일지</strong> — 상담 주제와 내용을 바탕으로 상담 기록을 정리합니다.</li>
                 <li>• <strong>학급경영일지</strong> — 학급 운영 내용, 특이사항, 교사 메모를 학급경영일지 형태로 정리합니다.</li>
                 <li>• <strong>학생 메모 보드</strong> — 학생별 메모를 저장하고 관리합니다. 앱 재시작 후에도 유지됩니다.</li>
+                <li>• <strong>학생 카드</strong> — 한 학생의 행발·교과 세특·스포츠클럽·창체 결과와 학생 메모를 한 화면에 모아 봅니다. AI를 새로 호출하지 않습니다.</li>
               </ul>
             </div>
           </div>
@@ -319,7 +353,7 @@ const UsageGuideScreen: React.FC = () => {
             <li>• <strong>소속기관:</strong> 공문서와 일부 생성 결과에 반영됩니다.</li>
             <li>• <strong>학교급과 담당 학년/반:</strong> 학생기록과 수업 관련 결과의 기준으로 사용됩니다.</li>
             <li>• <strong>학생 명단:</strong> 수업자료, 럭키드로우, 학생 메모 등에서 불러올 수 있습니다.</li>
-            <li>• <strong>저장 폴더:</strong> 결과물과 앱 데이터를 원하는 폴더에 저장할 수 있습니다.</li>
+            <li>• <strong>저장 폴더(PC 버전):</strong> 결과물과 앱 데이터를 원하는 폴더에 저장할 수 있습니다.</li>
           </ul>
         </Section>
 
@@ -327,7 +361,7 @@ const UsageGuideScreen: React.FC = () => {
           <div className="space-y-4">
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. API 키가 있는데 홈 화면에서 키를 입력하라고 나옵니다.</p>
-              <p className="text-xs leading-relaxed">무료/유료 API 선택 상태가 다를 때 생길 수 있어 수정했습니다. 그래도 반복되면 설정에서 현재 사용 방식과 저장된 키를 확인해 주세요.</p>
+              <p className="text-xs leading-relaxed">무료 모드인데 유료 키만 저장되어 있으면 쓸 키가 없다고 안내합니다. 무료 모드에서는 의도하지 않은 과금을 막기 위해 유료 키를 대신 쓰지 않습니다. 설정에서 「유료」 모드로 바꾸거나 무료 키를 넣어 주세요.</p>
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. AI 생성 결과를 그대로 사용해도 되나요?</p>
@@ -339,7 +373,15 @@ const UsageGuideScreen: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. Demo 버튼은 무엇인가요?</p>
-              <p className="text-xs leading-relaxed">사이드바 하단의 Demo 버튼을 누르면 별도 창이 열립니다. 교무행정AI·수업자료AI·학생기록AI·내 스킬 등 주요 기능의 샘플 입력값이 카테고리별로 정리되어 있으며, 복사 버튼으로 바로 붙여넣을 수 있습니다. 문서작성기는 내부결재 공문·계획서·연수자료·보고서·품의서·협의록·보도자료·메세지·공고문·가정통신문 10종 샘플이 모두 포함되어 있습니다.</p>
+              <p className="text-xs leading-relaxed">사이드바 하단의 Demo 버튼을 누르면 별도 창이 열립니다. 교무행정AI·수업자료AI·학생기록AI·내 스킬 등 주요 기능의 샘플 입력값이 카테고리별로 정리되어 있으며 복사 버튼으로 바로 붙여넣을 수 있습니다. 문서작성기 10종과 함께 전년도 공문 현행화, 공문·계획서 오류 검토, 반편성, 생기부 오류 점검, 문항 점검 샘플도 들어 있습니다.</p>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. 생기부 오류 점검에는 어떤 파일을 올리나요?</p>
+              <p className="text-xs leading-relaxed">나이스에서 출력한 PDF를 권장합니다. 원문 쪽 모양 그대로 오류 위치를 볼 수 있습니다. 종합일람표 엑셀(xlsx·CSV), HWPX, TXT, 붙여 넣은 글도 됩니다. 스캔한 PDF는 글자를 읽지 못합니다.</p>
+            </div>
+            <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. 웹 버전과 PC 버전 자료를 함께 쓸 수 있나요?</p>
+              <p className="text-xs leading-relaxed">자동으로 이어지지는 않습니다. 한쪽에서 「전체 자료 백업」으로 파일을 만들고 다른 쪽에서 불러오면 됩니다. API 키는 백업에 들어가지 않으니 다시 입력해 주세요.</p>
             </div>
           </div>
         </Section>
