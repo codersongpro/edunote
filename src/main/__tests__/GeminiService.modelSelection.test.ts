@@ -179,6 +179,30 @@ describe('GeminiService 모델 선택 통합', () => {
     expect(info.selectedModel).toBe('gemini-3.8-flash');
   });
 
+  it('유료 전용 새 모델이 여럿이어도 기다리지 않고 검증된 최신 Flash로 완성한다', async () => {
+    sdk.list.mockResolvedValue(modelPager([
+      'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon',
+      'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite',
+    ]));
+    const paidOnly = new Set(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon']);
+    sdk.generateContent.mockImplementation(async ({ model }: { model: string }) => {
+      if (paidOnly.has(model)) {
+        // limit: 0 문구가 없는 429도 같은 모델을 기다려 재시도하지 않아야 한다.
+        throw { status: 429, message: `Quota exceeded for model ${model}. Please retry in 10s` };
+      }
+      return { text: '완료', candidates: [{ finishReason: 'STOP' }] };
+    });
+
+    await expect(generateContent('key-a', '작성', { apiTier: 'free' })).resolves.toMatchObject({ model: 'gemini-3.8-flash' });
+    expect(sdk.generateContent.mock.calls.map(call => call[0].model)).toEqual([
+      'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash',
+    ]);
+
+    sdk.generateContent.mockClear();
+    await expect(generateContent('key-a', '다음', { apiTier: 'free' })).resolves.toMatchObject({ model: 'gemini-3.8-flash' });
+    expect(sdk.generateContent).toHaveBeenCalledTimes(1);
+  });
+
   it('유료 모드는 검증 목록에 없는 새 모델을 자동으로 쓰지 않는다', async () => {
     sdk.list.mockResolvedValue(modelPager(['gemini-4-hydrogen', 'gemini-3.8-flash']));
     const info = await getModelDiagnostics('key-a', 'paid', true);

@@ -199,7 +199,7 @@ async function resolveModelSelection(
 // 실제 목록으로 확인할 수 있게 하는 것이 목적이다.
 export interface ModelDiagnostics {
   apiTier: ApiTier;
-  // 실제로 시도하는 순서 (최대 3개)
+  // 실제로 시도하는 순서 (무료 모드는 자동 탐색한 새 모델이 앞에 붙을 수 있다)
   chain: string[];
   // 이 키로 조회된 gemini 모델 전체
   available: string[];
@@ -395,7 +395,8 @@ async function generateWithModelChain<T>(
 
       if (isQuotaError(error)) {
         const retryMs = getRetryDelayMs(error);
-        if (!isDailyQuotaError(error) && retryMs !== null && retryMs <= SAME_MODEL_RETRY_MAX_WAIT_MS) {
+        // 자동 탐색한 새 모델은 무료 제공 여부가 확인되지 않았으므로 기다리지 않고 검증된 모델로 넘어간다.
+        if (!autoDiscovered.has(model) && !isDailyQuotaError(error) && retryMs !== null && retryMs <= SAME_MODEL_RETRY_MAX_WAIT_MS) {
           await new Promise(resolve => setTimeout(resolve, retryMs + 500));
           try {
             if (apiTier === 'free') await freeTierPacer.reserve();
@@ -406,7 +407,7 @@ async function generateWithModelChain<T>(
           }
         }
         const daily = isDailyQuotaError(lastError);
-        quotaBlockedModels.set(model, Date.now() + (daily ? DAILY_QUOTA_COOLDOWN_MS : QUOTA_COOLDOWN_MS));
+        quotaBlockedModels.set(model, Date.now() + (daily || autoDiscovered.has(model) ? DAILY_QUOTA_COOLDOWN_MS : QUOTA_COOLDOWN_MS));
         recordFallback(model, 'quota');
         console.warn(`[${model}] 쿼터 초과(${daily ? '일일 한도' : '분당 제한'}) → 차단 후 다음 모델로 폴백`);
         continue;
