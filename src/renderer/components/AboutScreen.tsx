@@ -85,7 +85,7 @@ const AboutScreen: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm font-bold text-[#1C1917] dark:text-[#F0EBE6]">교무행정AI</p>
-                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">문서작성기(공문서·계획서·연수자료 등 10종) · 공문요약·업무추출 · 교무행정AI 챗봇</p>
+                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">문서작성기(공문서·계획서·연수자료 등 10종) · 공문요약·업무추출 · 전년도 공문 현행화 · 공문·계획서 오류 검토 · 공문 할일·보관함 · 양식 인쇄 · 예산안작성 · 간단 번역 · 반편성 · 교무행정AI 챗봇</p>
               </div>
             </div>
             <div className="flex gap-3 items-start">
@@ -94,7 +94,7 @@ const AboutScreen: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm font-bold text-[#1C1917] dark:text-[#F0EBE6]">수업자료AI</p>
-                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">슬라이드 · 학습지 · 퀴즈 · 수업계획서 자동 생성 · QR 메이커 · 럭키드로우 · 나만의 자료실</p>
+                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">슬라이드 · 학습지·평가지 · 퀴즈 · 수업계획서 자동 생성 · 문항 점검 · QR 메이커 · 럭키드로우 · 채팅방 · 나만의 자료실</p>
               </div>
             </div>
             <div className="flex gap-3 items-start">
@@ -103,7 +103,7 @@ const AboutScreen: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm font-bold text-[#1C1917] dark:text-[#F0EBE6]">학생기록AI</p>
-                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">생기부도우미(행발·세특·스포츠클럽·창체) · 우리반기록(수업관찰·상담일지·학급경영일지·학생 메모) · AI 챗봇</p>
+                <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">생기부도우미(행발·세특·스포츠클럽·창체) · 생기부 오류 점검 · 우리반기록(수업관찰·상담일지·학급경영일지·학생 메모·학생 카드) · AI 챗봇(2026학년도 기재요령 반영)</p>
               </div>
             </div>
             <div className="flex gap-3 items-start">
@@ -121,16 +121,17 @@ const AboutScreen: React.FC = () => {
         {/* AI info */}
         <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800 rounded-2xl p-5 shadow-sm">
           <p className="text-xs text-blue-700 dark:text-blue-300 leading-relaxed">
-            <strong>AI 엔진:</strong> Google Gemini API 기반으로 동작합니다. 개인 API 키(무료 발급 가능)를 사용하며, 생성된 결과물은 반드시 검토 후 활용해 주세요.
+            <strong>AI 엔진:</strong> Google Gemini API 기반으로 동작합니다. 개인 API 키(무료 발급 가능)를 사용합니다. 무료 모드는 이 키에서 쓸 수 있는 가장 새 무료 모델을 먼저 씁니다. 생성된 결과물은 반드시 검토 후 활용해 주세요.
           </p>
         </div>
 
         <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800 rounded-2xl p-5 shadow-sm">
           <h2 className="text-base font-bold text-emerald-800 dark:text-emerald-200 mb-3">개인정보보호 안내</h2>
           <div className="space-y-2 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
-            <p>EduNote의 기본 정보, 학생 명단, 학생 메모, 생성 이력, 나만의 자료실 등 앱 자료는 암호화 없이 이 컴퓨터에 저장됩니다.</p>
-            <p>Gemini API 키만 예외로 OS 안전 저장소에 암호화 보관되며, 백업 파일에도 포함되지 않습니다. 저장된 키는 보안상 화면에 다시 표시하지 않고 변경 시에만 새 키를 입력합니다.</p>
+            <p>EduNote의 기본 정보, 학생 명단, 학생 메모, 생성 이력, 나만의 자료실 등 앱 자료는 암호화 없이 이 컴퓨터에 저장됩니다. 웹 버전은 사용하는 브라우저 안에만 저장하며 EduNote 서버로 보내지 않습니다.</p>
+            <p>PC 버전의 Gemini API 키는 예외로 OS 안전 저장소에 암호화 보관되며 백업 파일에도 포함되지 않습니다. 웹 버전은 설정의 「이 브라우저의 데이터」에서 키를 기억할지 정합니다. 저장된 키는 보안상 화면에 다시 표시하지 않고 변경 시에만 새 키를 입력합니다.</p>
             <p>개인정보 보호 모드를 켜면 AI에게 보내기 전 학생 이름을 임시 표현으로 바꾸고 결과에서 되돌립니다. 다만 이름만 가려질 뿐 상담 내용 등 본문의 다른 정보는 그대로 전송되며, 성적 파일·사진 분석처럼 보호 모드가 적용되지 않는 기능도 있습니다.</p>
+            <p>생기부 오류 점검과 반편성은 파일을 이 기기 안에서만 읽고 저장하거나 보내지 않습니다. 생기부 AI 정밀 점검은 동의를 받은 뒤 이름·인적사항을 가린 기록 본문만 보냅니다.</p>
             <p>학생·학부모·교직원의 연락처, 주민등록번호, 건강 정보 등 민감정보는 꼭 필요한 경우가 아니면 입력하지 않는 것이 안전합니다.</p>
           </div>
         </div>

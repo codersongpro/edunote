@@ -1,14 +1,14 @@
 # EduNote 앱 구조 및 메커니즘 설명서
 
-작성 기준: 2026년 7월 24일
-대상 버전: EduNote v1.18.4
+작성 기준: 2026년 12월 9일
+대상 버전: EduNote v1.36.1 (PC 버전·웹 버전)
 목적: 다른 AI 또는 개발자가 EduNote의 구조, 기능, 동작 방식을 빠르게 이해하기 위한 기술 설명 자료
 
 ---
 
 ## 1. 앱 개요
 
-EduNote는 교사의 학생기록 작성, 교무행정 문서 작성, 수업자료 제작, 공문 업무추출, 자료 관리 업무를 하나의 Windows 데스크톱 앱에서 처리하기 위해 만든 Electron (웹 기술로 만든 Windows 데스크톱 앱 프레임워크) 기반 애플리케이션이다.
+EduNote는 교사의 학생기록 작성, 교무행정 문서 작성, 수업자료 제작, 공문 업무추출, 자료 관리 업무를 하나의 앱에서 처리하기 위해 만든 Electron (웹 기술로 만든 Windows 데스크톱 앱 프레임워크) 기반 애플리케이션이다. v1.31.0부터 같은 화면 코드(`src/renderer`)를 브라우저용으로도 빌드한 **웹 버전**(Vercel)을 함께 출시한다(13.1절).
 
 앱은 React (화면을 구성하는 자바스크립트 라이브러리) 화면을 Electron 데스크톱 환경에서 실행하며, Gemini API (구글이 제공하는 AI 서비스)를 통해 학생기록, 공문서, 수업자료, 업무 메모 등을 생성한다. 생성 결과는 HTML, PDF, TXT, CSV, HWPX 형식 등으로 저장하거나 앱 내부에서 편집할 수 있다.
 
@@ -29,8 +29,10 @@ EduNote
 ├─ [교무행정AI]
 │  ├─ 교무행정AI 챗봇
 │  ├─ 공문요약·업무추출
+│  ├─ 전년도 공문 현행화         ← 학년도·날짜 이동과 요일 재계산, HWPX 서식 유지 저장 (DocCheckScreen mode='refresh')
+│  ├─ 공문·계획서 오류 검토       ← 규칙 검사(날짜·금액·표기) + AI 검토, 원문 하이라이트 (DocCheckScreen mode='review')
 │  ├─ 공문 할일                ← 공문요약에서 저장한 업무의 마감일·완료 상태 관리
-│  ├─ 문서작성기             ← 9종 문서 생성 (탭 전환)
+│  ├─ 문서작성기             ← 10종 문서 생성 (탭 전환)
 │  ├─ 공문 보관함               ← 공문 캡처·첨부 저장·검색
 │  ├─ 양식 인쇄                 ← 학교 양식 10종 직접 편집·PDF/HWPX 저장
 │  ├─ 예산안작성                ← 제목 주제 분석 기반 예산안 생성·0원 맞추기
@@ -52,6 +54,7 @@ EduNote
 │  │  ├─ 교과 세특 생성
 │  │  ├─ 학교스포츠클럽
 │  │  └─ 창체 특기사항
+│  ├─ 생기부 오류 점검           ← 생기부 PDF·종합일람표 기기 안 점검, 원문에서 오류 보기, 선택형 AI 정밀 점검 (RecordCheckScreen)
 │  └─ 우리반기록               ← 트리 서브메뉴
 │     ├─ 수업관찰기록
 │     ├─ 상담일지
@@ -64,6 +67,7 @@ EduNote
    └─ 스킬마켓             ← 마켓에서 가져오기 (MY_AI_TOOLS_SHARED)
 
 사이드바 하단: Demo (별도 창으로 열림, #demo)
+화면 폭 1000px 미만(휴대폰·태블릿 세로): 상단 바(☰·앱 이름·다크 모드) + 같은 사이드바를 서랍 메뉴로 표시 (Tailwind `compact:` 변형)
 ```
 
 생기부도우미 4개 생성기(행발생성·교과 세특·학교스포츠클럽·창체 특기사항)는 모두 관찰 내용 입력칸 옆에 "📷 학생 기록물 업로드(사진/스캔 자동 분석)" 버튼을 제공하며, 결과 카드에는 글자수·바이트수와 실제 생성에 사용된 AI 모델명 배지가 함께 표시된다(9.1·9.6절 참고).
@@ -277,6 +281,20 @@ edunote
 | `src/renderer/components/TranslatorScreen.tsx` | 한국어↔외국어 양방향 간단 번역 화면 |
 | `src/renderer/components/ClassAssignment/ClassAssignmentScreen.tsx` | 반편성 화면 — 명단 업로드·점검, 기준 우선순위, 편성안 3개 비교, 드래그/이동·고정, 다시 다듬기, 개선 제안, 엑셀 저장, 로컬 자동 저장 |
 | `src/renderer/lib/classAssignment/` | 반편성 로직 — `parse`(CSV·XLSX 명단, 진단), `relations`(분리·같은반·쌍생아 ID 해석), `metrics`(반별 통계·충족도), `engine`(벌점 함수 + 시드 고정 시뮬레이티드 어닐링, 개선 제안), `engine.worker`/`runner`(Web Worker 실행, 실패 시 같은 스레드), `xlsx`(jszip 기반 최소 읽기·쓰기), `export`, `storage` |
+| `src/renderer/components/DocCheckScreen.tsx` | 전년도 공문 현행화(`refresh`)·공문·계획서 오류 검토(`review`) 공용 화면 — 문서 입력, 규칙 제안 + AI 제안 병합, 원문 하이라이트(`InlineChangeView`), 복사·HWPX 저장(서식 유지/문서작성기 방식), 오류 검토로 넘기기 |
+| `src/renderer/lib/docSource.ts` | 현행화·오류 검토 입력(HWPX → 붙여넣은 글 → 이미지·PDF 순)을 검토용 텍스트 노드로 정리. HWPX는 `hp:t` 노드 단위로 다뤄 바뀐 노드만 다시 채움 |
+| `src/renderer/lib/docRules.ts` | AI 없이 계산으로 확인하는 공문 규칙 — 날짜·요일, 없는 날짜, 단가×수량, 항목 번호, 날짜·시간·기간 표기, 붙임·끝 표시, 금액 한글 병기, 순화어, 남은 자리표시, 주민번호·휴대전화 검출·가리기 |
+| `src/renderer/lib/hwpxLineseg.ts` | 서식 유지 HWPX 저장 시 글자 수가 달라진 문단의 줄 배치(`hp:linesegarray`)를 원본 줄 속성으로 다시 계산 |
+| `src/renderer/components/AiReviewButton.tsx` | 문서작성기·학생기록 4종 결과 화면의 「AI 오류 검토」 버튼 — 규칙 검사(`recordRules.ts`) + AI 제안, 체크한 글자만 반영 |
+| `src/renderer/components/RecordCheckScreen.tsx` | 생기부 오류 점검 화면 — 파일·붙여넣기 입력, 학교급별 점검, 고쳐야 함/확인 필요/참고 요약, 필터·검색, 고침 적용, 결과 복사·CSV(이름 가림 기본), AI 정밀 점검 동의 창 |
+| `src/renderer/components/RecordSourcePreview.tsx` | 「원문에서 오류 보기」 — PDF는 pdf.js로 쪽 모양 그대로 그리고 글자 조각 위치에 오류 상자를 표시, 그 밖의 형식은 원문 글 위에 표시. 이전·다음·방향키 이동, 확대·축소 |
+| `src/renderer/lib/recordFileReader.ts` · `recordParse.ts` | 생기부 PDF·xlsx·CSV·HWPX·TXT를 기기 안에서 읽어 "학생 × 영역" 항목으로 나눔. 인적사항·머리말·꼬리말 제외, 쪽 넘김 문장 잇기, 학년별 행 분리 |
+| `src/renderer/lib/recordCheck.ts` · `recordRules.ts` | 생기부 규칙 점검 — 누락, 기재 금지 표현, 글자 수, 맞춤법·띄어쓰기, 문체, 영문·기호, 자리표시, 다른 학생 이름, 학생 간 중복, 임원·날짜 표기 |
+| `src/renderer/lib/recordSource.ts` | 항목 글 조각이 원문 몇째 줄·글자에서 왔는지 기억해 오류 위치를 원문에 표시. 원문은 메모리에만 둠 |
+| `src/renderer/lib/recordAiPayload.ts` | AI 정밀 점검으로 보낼 내용 생성 — 영역이 확인된 본문만, 학생 이름은 '학생1', 학교명·담임은 '○○○', 주소·전화·생년월일·IP·전자우편 가림 |
+| `src/renderer/lib/recordGuidelines.ts` | 2026학년도 학교생활기록부 기재요령(초·중·고)에서 앱이 쓰는 기준 — 기재 금지 사항, 나이스 입력 상한, 문자 입력 원칙. 챗봇·생성기 프롬프트와 생기부 점검이 함께 씀 |
+| `src/renderer/lib/apiKeyFeatures.ts` | API 키 없이 쓸 수 있는 기능 / 키가 필요한 기능 목록(설정·사용 방법·온보딩 공용) |
+| `src/web/` · `api/` | 웹 버전 — `webApi.ts`가 `window.electronAPI`와 같은 이름의 브라우저 구현을 제공, `api/*.ts`는 Vercel 서버 함수(URL 메타·나라장터·프록시, `_guard.ts`로 SSRF·출처 확인) |
 | `src/renderer/components/DemoSamplesScreen.tsx` | Demo 별도 창(`#demo`)에서 보여주는 기능별 샘플 입력값 모음 |
 | `src/renderer/components/TourOverlay.tsx` | 화면 요소를 단계별로 하이라이트하는 인터랙티브 튜토리얼 오버레이 |
 | `src/renderer/components/FileUpload.tsx` | 공통 파일 업로드 컴포넌트, 이미지·PDF·HWPX 등 처리 |
@@ -314,6 +332,9 @@ edunote
 | 교무행정AI | `PRINT_FORM` | `PrintFormScreen` | 학교 양식 10종 A4 출력·PDF 저장 |
 | 교무행정AI | `BUDGET_PLANNER` | `BudgetPlannerScreen` | 과목별 비율 방식 또는 일반 작성 방식의 예산안 작성, 단가·수량 조합, 0원 맞추기, CSV 입출력 |
 | 교무행정AI | `TRANSLATOR` | `TranslatorScreen` | 한국어↔외국어 양방향 간단 번역 |
+| 교무행정AI | `DOC_REFRESH` | `DocCheckScreen` (mode='refresh') | 전년도 공문 현행화 |
+| 교무행정AI | `DOC_REVIEW` | `DocCheckScreen` (mode='review') | 공문·계획서 오류 검토 |
+| 교무행정AI | `CLASS_ASSIGNMENT` | `ClassAssignmentScreen` | 반편성 (AI 호출 없음) |
 | 수업자료AI | `LESSON_MATERIAL` | `LessonMaterialGenerator` | 슬라이드, 워크시트, 퀴즈, 수업계획서 생성 |
 | 수업자료AI | `CLASS_TOOLS` | `ClassToolsPanel` | 수업 도구 탭 컨테이너 (QR 메이커 / 럭키드로우 / 채팅방) |
 | 수업자료AI | `MY_RESOURCES` | `MyResourceLibrary` | 자료 링크·파일 관리 |
@@ -323,8 +344,10 @@ edunote
 | 학생기록AI | `SUBJECT_GENERATOR` | `SubjectGenerator` | 교과세특 생성 |
 | 학생기록AI | `SPORTS_CLUB_GENERATOR` | `SportsClubGenerator` | 학교스포츠클럽 특기사항 생성 |
 | 학생기록AI | `CREATIVE_ACTIVITY_GENERATOR` | `CreativeActivityGenerator` | 창의적 체험활동 특기사항 생성 |
+| 학생기록AI | `RECORD_CHECK` | `RecordCheckScreen` | 생기부 오류 점검 (기기 안 규칙 점검, 선택형 AI 정밀 점검) |
 | 학생기록AI | `TEACHER_RECORD` | `TeacherRecordPanel` | 우리반기록 탭 컨테이너 (수업관찰·상담·학급경영) |
 | 학생기록AI | `STUDENT_MEMO` | `StudentMemoBoard` | 학생 메모 등록·필터링 |
+| 학생기록AI | `STUDENT_CARD` | `StudentCardScreen` | 학생별 생성 이력·메모 통합 조회 (AI 호출 없음) |
 | 내 스킬 | `MY_AI_TOOLS` | `MyToolsScreen` (내 스킬 탭) | 스킬 목록, 실행, 수정, 공유 |
 | 내 스킬 | `MY_AI_TOOLS_SHARED` | `MyToolsScreen` (스킬마켓 탭) | 마켓에서 도구 가져오기 |
 
@@ -390,7 +413,8 @@ edunote
 | 창의적 체험활동 | 활동 영역, 태그, 추가 맥락, (선택) 학생 기록물 사진/스캔 파일 | 활동-탐구-진로 연결 구조로 생성 | 창체 특기사항 + 글자수/바이트수 + 생성 모델 배지 |
 | 상담일지 | 상담 관련 내용 | 학교 상담 양식 기반 생성, 학생 명단 기준 개인정보 보호 모드 적용 | 상담일지 + 생성 모델 배지 |
 | 학급경영일지 | 학급 운영 내용 | 학급경영 기록 양식 생성, 학생 명단 기준 개인정보 보호 모드 적용 | 학급경영일지 + 생성 모델 배지 |
-| 생활기록부 상담 | 질문, 학교급 | 기재요령 컨텍스트 기반 응답 | 기재 방법 안내 |
+| 생활기록부 상담 | 질문, 학교급 | 2026학년도 학교급별 기재요령(`recordGuidelines.ts`) 컨텍스트 기반 응답 | 기재 방법 안내 |
+| 생기부 오류 점검 | 학교생활기록부 PDF(권장)·나이스 종합일람표(xlsx·CSV)·HWPX·TXT·붙여넣기, 학교급 | 기기 안에서 학생×영역 분리 후 규칙 점검(네트워크 사용 안 함). 선택 시 이름·인적사항을 가린 본문만 AI 정밀 점검 | 고쳐야 함/확인 필요/참고 목록, 원문 위 오류 표시, 고침 적용 글, 결과 복사·CSV |
 
 생기부 도우미 4개 화면(행동특성·교과세특·스포츠클럽·창의적 체험활동)은 결과 하단에 나이스(NEIS) 기준과 동일한 UTF-8 바이트 수를 "000자/000바이트" 형식으로 함께 표시한다(`getByteLength`, textLength.ts). 또한 관찰 내용을 직접 타이핑하는 대신, 학생의 활동지·수행평가 결과물·관찰일지 등을 스캔하거나 촬영한 파일(이미지·PDF, 여러 장 가능)을 업로드하면 `parseStudentObservationFromFiles`가 파일 속 글자를 옮기는 OCR이 아니라 학생이 수행한 활동 과정·완성도·태도까지 이미지 전체를 분석해 관찰 내용 입력칸을 자동으로 채운다. 분석 결과에는 학생 이름을 포함하지 않으며, 업로드한 파일은 분석에만 쓰이고 저장되지 않는다.
 
@@ -405,6 +429,9 @@ edunote
 | 품의서 | 품의 유형, 근거, 예산, 산출내역 | 산출내역 텍스트화, 합쇼체 적용 | 지출품의서 |
 | 회의록 | 일시, 장소, 안건, 발언 내용 | 표 기반 회의록 구조 적용 | 회의록 HTML |
 | 업무추출 | 공문 텍스트 또는 파일 | 마감, 일시, 장소, 링크, 제출 업무 추출 | 짧은 업무 메모, 캘린더 링크 |
+| 전년도 공문 현행화 | 작년 문서(HWPX 권장·PDF·캡처·붙여넣기), 기준·목표 학년도, 올해 바뀐 내용, (선택) 법령·지침 웹 검색 | 학년도·날짜 이동과 요일 재계산을 규칙으로 먼저 처리, 주말이 된 날짜는 같은 요일 가까운 날로 조정, AI는 바뀐 내용 반영 위치만 노드 단위 JSON으로 제안 | 원문 하이라이트, 고친 글, HWPX(서식 유지/문서작성기 방식) |
+| 공문·계획서 오류 검토 | 공문·계획서 파일·캡처·붙여넣기, 문서 종류 | `docRules.ts` 규칙 검사 결과를 AI 프롬프트에 함께 보내 중복 지적을 막고, AI는 오탈자·문체·모순·빠진 항목만 제안 | 원문 하이라이트(계산 오류는 미리 반영), 고친 글·HWPX |
+| 반편성 | 명단 xlsx·csv, 반 수, 필수 조건, 균형 기준 우선순위, 재현 번호 | AI 없이 벌점 함수 + 시드 고정 시뮬레이티드 어닐링(Web Worker) | 편성안 3개, 이동표, 기준 충족 현황, 교환 제안, 엑셀 |
 | 양식 인쇄 | 양식 선택(글쓰기·학급 활동·교무 행정), A4 양식 직접 편집 | 양식 HTML을 화면에서 직접 수정하고 현재 화면 HTML을 저장 경로로 전달 | 학교 양식 10종 PDF/HWPX |
 | 예산안작성 | 예산 제목, 전체 예산, 작성 방식(과목별 비율 또는 일반 작성), 구입 물품 | `예산안 만들기` 버튼 하나로 예산안 틀 생성과 품목 자동 생성(AI/내장 후보)을 한 번에 수행, 예산 제목의 주제·목적을 먼저 분석해 어울리는 품목만 생성하고 무관한 일반 품목은 후보에서 제외, 과목별 비율 방식에서도 세 과목 모두 주제 연관 품목 배치, 일반 작성은 예산 과목 없이 품목 중심으로 표시, 단가는 만원 단위 중심으로 제시, `0원 맞추기`로 잔액 조정 | 예산안 표, CSV |
 

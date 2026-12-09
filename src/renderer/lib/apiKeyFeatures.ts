@@ -25,7 +25,8 @@ export const FEATURES_WITHOUT_KEY: FeatureGroup[] = [
   },
   {
     section: '교무행정AI',
-    features: ['공문 보관함', '공문 할일', '양식 인쇄'],
+    features: ['공문 보관함', '공문 할일', '양식 인쇄', '반편성'],
+    note: '반편성은 AI를 쓰지 않고 기기 안에서 편성합니다.',
   },
   {
     section: '수업자료AI',
