@@ -25,12 +25,12 @@ const slide = (page: number) => ({
 });
 
 const generateSlidesFrom = async (value: unknown, pageCount = 2) => {
-  aiGenerate.mockResolvedValueOnce({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
+  aiGenerate.mockResolvedValue({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
   return generateLessonSlides(params, pageCount);
 };
 
 const generateQuizFrom = async (value: unknown, questionCount: number, quizTypes: QuizType[]) => {
-  aiGenerate.mockResolvedValueOnce({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
+  aiGenerate.mockResolvedValue({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
   return generateLessonQuiz(params, questionCount, quizTypes);
 };
 
@@ -114,7 +114,7 @@ describe('수업 퀴즈 응답 검증', () => {
       title: '퀴즈',
       questions: [{ type: 'ox', question: '참인가?', answer: '맞음' }],
     }, 1, ['OX'])).rejects.toThrow('퀴즈');
-    aiGenerate.mockResolvedValueOnce({ text: '{"title":"퀴즈","questions":[', model: 'gemini-test', fallbacks: [] });
+    aiGenerate.mockResolvedValue({ text: '{"title":"퀴즈","questions":[', model: 'gemini-test', fallbacks: [] });
     await expect(generateLessonQuiz(params, 1, ['OX'])).rejects.toThrow('퀴즈');
   });
 });

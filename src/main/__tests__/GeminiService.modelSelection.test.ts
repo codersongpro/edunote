@@ -105,6 +105,23 @@ describe('GeminiService 모델 선택 통합', () => {
     await expect(generateContent('key-a', '작성', { apiTier: 'free' })).resolves.toMatchObject({ model: 'gemini-3.5-flash-lite', text: 'Lite 완성' });
   });
 
+  it('JSON을 요청했는데 해석할 수 없는 글이 오면 다음 모델로 다시 만든다', async () => {
+    sdk.list.mockResolvedValue(modelPager(['gemini-3.8-flash', 'gemini-3.5-flash-lite']));
+    sdk.generateContent
+      .mockResolvedValueOnce({ text: '요청하신 퀴즈입니다: {"title": "끊긴', candidates: [{ finishReason: 'STOP' }] })
+      .mockResolvedValueOnce({ text: '```json\n{"title":"퀴즈"}\n```', candidates: [{ finishReason: 'STOP' }] });
+
+    await expect(generateContent('key-a', '작성', { apiTier: 'free', responseJson: true })).resolves.toMatchObject({ model: 'gemini-3.5-flash-lite' });
+  });
+
+  it('형식 오류로 뺀 모델은 이번 요청에서 건너뛴다', async () => {
+    sdk.list.mockResolvedValue(modelPager(['gemini-3.8-flash', 'gemini-3.5-flash-lite']));
+    sdk.generateContent.mockResolvedValue({ text: '{"ok":true}', candidates: [{ finishReason: 'STOP' }] });
+
+    await expect(generateContent('key-a', '작성', { apiTier: 'free', excludeModels: ['gemini-3.8-flash'] })).resolves.toMatchObject({ model: 'gemini-3.5-flash-lite' });
+    await expect(generateContent('key-a', '작성', { apiTier: 'free', excludeModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.7-flash'] })).resolves.toMatchObject({ model: 'gemini-3.8-flash' });
+  });
+
   it('안전 정책 차단은 모델을 바꿔도 같으므로 그대로 알린다', async () => {
     sdk.list.mockResolvedValue(modelPager(['gemini-3.8-flash', 'gemini-3.5-flash-lite']));
     sdk.generateContent.mockResolvedValue({ promptFeedback: { blockReason: 'SAFETY' } });

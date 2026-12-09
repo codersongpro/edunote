@@ -17,7 +17,7 @@ import {
 } from './modelChain';
 import { RetryableStreamError, isDegenerateStream, isRetryableStreamError } from './streamGuard';
 import { RequestPacer } from './requestPacer';
-import { assertGenerationResponseAccepted, isOutputLimitError, validateGeneratedResponse } from './generationResponseValidation';
+import { ModelOutputError, assertGenerationResponseAccepted, isOutputLimitError, isParseableJsonText, validateGeneratedResponse } from './generationResponseValidation';
 
 export type { ApiTier } from './modelChain';
 
@@ -406,6 +406,8 @@ export interface GenerateOptions {
   // true면 검색 도구가 빠진 응답을 성공으로 인정하지 않는다. 연수자료의 사전 조사처럼
   // 최신 근거 확인이 필수인 호출에만 사용한다.
   requireSearchGrounding?: boolean;
+  // 앞선 시도에서 형식이 맞지 않는 결과를 낸 모델 — 이번에는 다른 모델로 생성한다.
+  excludeModels?: string[];
   apiTier?: ApiTier;
 }
 
@@ -460,6 +462,7 @@ async function generateWithModelChain<T>(
   usesTools = false,
   requireTools = false,
   hasTokenCap = false,
+  excludeModels: readonly string[] = [],
 ): Promise<{ result: T; model: string; fallbacks: ModelFallbackInfo[] }> {
   const selection = await resolveModelSelection(ai, apiKey, apiTier);
   const autoDiscovered = new Set(selection.autoDiscovered);
@@ -577,9 +580,14 @@ async function generateWithModelChain<T>(
   };
 
   // 모든 후보가 차단 중이면(직전 요청들의 한도 초과 등) 차단을 무시하고 검증된 후보를 다시 시도한다.
-  let models = selection.chain.filter(model => !isBlocked(model));
-  if (models.length === 0) models = selection.chain.filter(model => !autoDiscovered.has(model) && !isNotFree(model));
-  if (models.length === 0) models = [...selection.chain];
+  // 형식 오류로 다시 요청한 경우 그 모델을 빼되, 남는 후보가 없으면 그대로 다시 시도한다.
+  const excluded = new Set(excludeModels);
+  const chain = selection.chain.some(model => !excluded.has(model))
+    ? selection.chain.filter(model => !excluded.has(model))
+    : selection.chain;
+  let models = chain.filter(model => !isBlocked(model));
+  if (models.length === 0) models = chain.filter(model => !autoDiscovered.has(model) && !isNotFree(model));
+  if (models.length === 0) models = [...chain];
 
   for (const model of models) {
     const outcome = await tryModel(model, true);
@@ -621,6 +629,14 @@ async function generateWithModelChain<T>(
   throw lastError ?? new Error('사용 가능한 모델이 없습니다. 잠시 후 다시 시도해주세요.');
 }
 
+// JSON 응답을 요청했는데 해석할 수 없는 글이 오면 다음 모델로 넘어가 다시 만든다.
+function assertJsonWhenRequested(options: GenerateOptions | undefined, text: string): string {
+  if (options?.responseJson && !isParseableJsonText(text)) {
+    throw new ModelOutputError('AI가 올바른 형식으로 응답하지 않았습니다. 다시 시도해주세요.');
+  }
+  return text;
+}
+
 // 텍스트 생성 (단일 프롬프트) — 실제로 성공한 모델명을 함께 반환한다.
 export async function generateContent(
   apiKey: string,
@@ -634,8 +650,8 @@ export async function generateContent(
       REQUEST_TIMEOUT_MS,
     );
     assertGenerationResponseAccepted(result);
-    return { text: validateGeneratedResponse(result, result.text ?? ''), grounding: extractGroundingInfo(result) };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined);
+    return { text: assertJsonWhenRequested(options, validateGeneratedResponse(result, result.text ?? '')), grounding: extractGroundingInfo(result) };
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 
@@ -652,8 +668,8 @@ export async function generateContentMultipart(
       REQUEST_TIMEOUT_MS,
     );
     assertGenerationResponseAccepted(result);
-    return { text: validateGeneratedResponse(result, result.text ?? ''), grounding: extractGroundingInfo(result) };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined);
+    return { text: assertJsonWhenRequested(options, validateGeneratedResponse(result, result.text ?? '')), grounding: extractGroundingInfo(result) };
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 
@@ -710,8 +726,8 @@ export async function generateContentMultipartStream(
       throw error;
     }
     validateGeneratedResponse(lastResponse ?? ({} as GenerateContentResponse), full);
-    return { text: full, grounding };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined);
+    return { text: assertJsonWhenRequested(options, full), grounding };
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 

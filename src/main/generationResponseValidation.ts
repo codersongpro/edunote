@@ -45,3 +45,25 @@ export function validateGeneratedResponse(response: GenerateContentResponse, tex
   }
   return text;
 }
+
+// JSON 응답 모드 결과가 실제로 해석 가능한지 확인한다. 코드펜스나 앞뒤 설명 문장이
+// 섞여 와도 렌더러의 해석기(aiJson.ts)처럼 첫 괄호부터 마지막 괄호까지를 읽는다.
+export function isParseableJsonText(text: string): boolean {
+  const trimmed = String(text ?? '').trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1]?.trim();
+  const source = fenced ?? trimmed;
+  const candidates = [source];
+  for (const [open, close] of [['{', '}'], ['[', ']']] as const) {
+    const start = source.indexOf(open);
+    const end = source.lastIndexOf(close);
+    if (start >= 0 && end > start) candidates.push(source.slice(start, end + 1));
+  }
+  return candidates.some(candidate => {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      return parsed !== null && typeof parsed === 'object';
+    } catch {
+      return false;
+    }
+  });
+}

@@ -9,7 +9,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: { aiGenerate } });
 });
 
-const reply = (value: unknown) => aiGenerate.mockResolvedValueOnce({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
+const reply = (value: unknown) => aiGenerate.mockResolvedValue({ text: JSON.stringify(value), model: 'gemini-test', fallbacks: [] });
 
 describe('문항 독립 풀이 검증', () => {
   const quiz = [

@@ -41,7 +41,7 @@ describe('reviewDocument', () => {
   it('웹 검색을 켜면 JSON 응답 모드 대신 검색 도구를 쓰고 산문 속 JSON을 꺼낸다', async () => {
     aiGenerateMultipart.mockResolvedValue({ text: '검토했습니다.\n```json\n{"suggestions":[],"checkItems":[]}\n```', model: 'm', grounding: { sources: [{ title: '법령', uri: 'https://law.go.kr' }], searchQueries: [], searchSuggestionHtml: '' } });
     const result = await reviewDocument({ nodes: ['본문'], files: [], docKind: '계획서', ruleFindings: [], useSearchGrounding: true });
-    expect(optionsOf()).toEqual({ temperature: 0.2, useSearchGrounding: true });
+    expect(optionsOf()).toEqual({ temperature: 0.2, useSearchGrounding: true, excludeModels: [] });
     expect(result.grounding?.sources[0].uri).toBe('https://law.go.kr');
   });
 
