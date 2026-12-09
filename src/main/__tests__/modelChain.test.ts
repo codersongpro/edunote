@@ -221,9 +221,26 @@ describe('무료 모드 새 모델 자동 탐색', () => {
       'gemini-3.7-flash',
       'gemini-3.5-flash-lite',
     ])).toEqual({
-      chain: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      chain: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite'],
       autoDiscovered: ['gemini-4-hydrogen'],
     });
+  });
+
+  it('유료 전용 새 모델이 여럿 나와도 검증된 무료 모델을 후보에서 밀어내지 않는다', () => {
+    const { chain, autoDiscovered } = selectFreeModels([
+      'models/gemini-4-argon',
+      'models/gemini-4-carbon',
+      'models/gemini-4-hydrogen',
+      'models/gemini-4-neon',
+      'models/gemini-3.8-flash',
+      'models/gemini-3.7-flash',
+      'models/gemini-3.5-flash-lite',
+    ]);
+    expect(autoDiscovered).toEqual(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon']);
+    expect(chain).toEqual([
+      'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon',
+      'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite',
+    ]);
   });
 
   it('새 모델이 없으면 검증 목록만으로 고른다', () => {

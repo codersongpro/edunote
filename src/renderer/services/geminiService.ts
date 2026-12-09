@@ -26,6 +26,7 @@ import { buildExampleFormatInstruction } from '../lib/documentExamples';
 import { formatStudentMemos, withStudentPrivacy, withStudentListPrivacy } from '../lib/generationSafety';
 import { normalizeAnswer, type QuizItem, type WorksheetItem } from '../lib/itemQuality';
 import { parseJsonObjectFromAiText } from '../lib/aiJson';
+import { generateParsed } from '../lib/formatRetry';
 import { DocSuggestion, formatNodesForPrompt, parseSuggestions, textToNodes } from '../lib/aiReview';
 import { DocKind, maskPersonalInfo, createPersonalInfoGuard } from '../lib/docRules';
 import type { RecordKind } from '../lib/textLength';
@@ -63,7 +64,7 @@ const TEXT_OUTPUT_TOKEN_LIMIT = 8192;
 const aiGenerate = async (
   prompt: string,
   systemInstruction?: string,
-  options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean },
+  options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean; excludeModels?: string[] },
   onModel?: (model: string) => void,
 ) => {
   try {
@@ -80,7 +81,7 @@ const aiGenerate = async (
 const aiGenerateMultipart = (
   parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>,
   systemInstruction?: string,
-  options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean; useSearchGrounding?: boolean; requireSearchGrounding?: boolean },
+  options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean; useSearchGrounding?: boolean; requireSearchGrounding?: boolean; excludeModels?: string[] },
   onModel?: (model: string) => void,
   onGrounding?: (grounding: GroundingInfo | undefined) => void,
 ) => window.electronAPI.aiGenerateMultipart(parts, systemInstruction, options).then(({ text, model, grounding }) => {
@@ -1448,24 +1449,32 @@ const runNodeReview = async (inputs: {
   const fileParts = inputs.files.map(file => ({
     inlineData: { data: file.base64.split(',')[1] || file.base64, mimeType: file.mimeType },
   }));
-  let usedModel = '';
   let grounding: GroundingInfo | undefined;
-  const raw = await aiGenerateMultipart(
-    [{ text: inputs.prompt }, ...fileParts],
-    inputs.systemInstruction,
-    // 웹 검색 도구는 JSON 응답 모드와 함께 쓸 수 없어, 검색할 때는 텍스트로 받아 JSON을 꺼낸다.
-    inputs.useSearchGrounding
-      ? { temperature: 0.2, useSearchGrounding: true }
-      : { temperature: 0.2, responseJson: true },
-    model => { usedModel = model; },
-    value => { grounding = value; },
-  );
-  const parsed = parseJsonObjectFromAiText(inputs.restore ? inputs.restore(raw) : raw);
   const transcribed = inputs.nodes.length === 0;
-  const nodes = transcribed
-    ? (Array.isArray(parsed.transcript) ? parsed.transcript.filter((line): line is string => typeof line === 'string') : [])
-    : inputs.nodes;
-  if (transcribed && nodes.length === 0) throw new Error('첨부 문서에서 글자를 읽지 못했습니다. 더 선명한 캡처나 HWPX·PDF 파일로 다시 시도해 주세요.');
+  const { value: { parsed, nodes }, model: usedModel } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerateMultipart(
+        [{ text: inputs.prompt }, ...fileParts],
+        inputs.systemInstruction,
+        // 웹 검색 도구는 JSON 응답 모드와 함께 쓸 수 없어, 검색할 때는 텍스트로 받아 JSON을 꺼낸다.
+        inputs.useSearchGrounding
+          ? { temperature: 0.2, useSearchGrounding: true, excludeModels }
+          : { temperature: 0.2, responseJson: true, excludeModels },
+        value => { model = value; },
+        value => { grounding = value; },
+      );
+      return { text, model };
+    },
+    raw => {
+      const parsed = parseJsonObjectFromAiText(inputs.restore ? inputs.restore(raw) : raw);
+      const nodes = transcribed
+        ? (Array.isArray(parsed.transcript) ? parsed.transcript.filter((line): line is string => typeof line === 'string') : [])
+        : inputs.nodes;
+      if (transcribed && nodes.length === 0) throw new Error('첨부 문서에서 글자를 읽지 못했습니다. 더 선명한 캡처나 HWPX·PDF 파일로 다시 시도해 주세요.');
+      return { parsed, nodes };
+    },
+  );
   const checkItems = Array.isArray(parsed.checkItems)
     ? parsed.checkItems.filter((item): item is string => typeof item === 'string' && item.trim() !== '').slice(0, 20)
     : [];
@@ -1669,14 +1678,19 @@ ${UNTRUSTED_CONTENT_RULE}
 
 ${buildSuggestionFormat(false, 80)}`;
 
-  let usedModel = '';
-  const raw = await aiGenerate(
-    prompt,
-    '당신은 학교생활기록부를 마감 전에 한 글자씩 대조하는 꼼꼼한 교정 담당 교사입니다. 오탈자와 빠진 내용을 하나도 놓치지 않고, 기재요령에 어긋나는 곳을 정확히 짚습니다.',
-    { temperature: 0.1, responseJson: true },
-    model => { usedModel = model; },
+  const { value: parsed, model: usedModel } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerate(
+        prompt,
+        '당신은 학교생활기록부를 마감 전에 한 글자씩 대조하는 꼼꼼한 교정 담당 교사입니다. 오탈자와 빠진 내용을 하나도 놓치지 않고, 기재요령에 어긋나는 곳을 정확히 짚습니다.',
+        { temperature: 0.1, responseJson: true, excludeModels },
+        value => { model = value; },
+      );
+      return { text, model };
+    },
+    parseJsonObjectFromAiText,
   );
-  const parsed = parseJsonObjectFromAiText(raw);
   return { suggestions: parseSuggestions(parsed.suggestions, inputs.nodes), model: usedModel };
 };
 
@@ -1715,9 +1729,14 @@ ${isHintProvided ? `[중요] 사용자가 현재 선택한 교과목은 '${hintS
     { inlineData: { data: base64Data, mimeType } },
     { text: prompt },
   ];
-  const text = await aiGenerateMultipart(parts, undefined, { temperature: 0.1, responseJson: true });
-  const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  const parsedData = JSON.parse(cleanJson);
+  const { value: parsedData } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerateMultipart(parts, undefined, { temperature: 0.1, responseJson: true, excludeModels }, value => { model = value; });
+      return { text, model };
+    },
+    text => JSON.parse(text.replace(/```json/g, '').replace(/```/g, '').trim()) as unknown,
+  );
   const results: any[] = Array.isArray(parsedData) ? parsedData : [parsedData];
   return results.map((item: any) => ({
     subject: item.subject || '미확인 교과',
@@ -1743,10 +1762,15 @@ export const parseNeisGradeFiles = async (files: { data: string; mimeType: strin
   const parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }> = [];
   files.forEach((f) => parts.push({ inlineData: { mimeType: f.mimeType, data: f.data } }));
   parts.push({ text: prompt });
-  const text = await aiGenerateMultipart(parts, undefined, { temperature: 0.1, responseJson: true });
-  const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  const parsed: unknown = JSON.parse(cleanJson);
-  return validateNeisGradeData(parsed);
+  const { value } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerateMultipart(parts, undefined, { temperature: 0.1, responseJson: true, excludeModels }, value => { model = value; });
+      return { text, model };
+    },
+    text => validateNeisGradeData(JSON.parse(text.replace(/```json/g, '').replace(/```/g, '').trim()) as unknown),
+  );
+  return value;
 };
 
 // 학생 개인의 활동 결과물·기록물(활동지, 수행평가 결과물, 실험/작품 사진, 관찰일지, 포트폴리오 등)을
@@ -1982,18 +2006,25 @@ ${gradeGuidance ? `\n${gradeGuidance}` : ''}
 반드시 아래 JSON 배열 형식으로만 응답하세요 (마크다운 코드블록 없이):
 [{"page":1,"title":"슬라이드 제목","content":["내용1","내용2"],"notes":"교사 메모","imagePrompt":"educational image description in english, no text"}]`;
 
-  let usedModel = '';
-  const response = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.6, responseJson: true }, (model) => { usedModel = model; });
-  const cleaned = response.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-  const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
-  if (!arrayMatch) throw new Error('슬라이드 JSON 파싱 실패: 올바른 배열 형식이 아닙니다.');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(arrayMatch[0]);
-  } catch {
-    throw new Error('슬라이드 JSON 파싱에 실패했습니다. 다시 시도해주세요.');
-  }
-  const slides = validateLessonSlides(parsed, pageCount);
+  const { value: slides, model: usedModel } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.6, responseJson: true, excludeModels }, value => { model = value; });
+      return { text, model };
+    },
+    response => {
+      const cleaned = response.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+      const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
+      if (!arrayMatch) throw new Error('슬라이드 JSON 파싱 실패: 올바른 배열 형식이 아닙니다.');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(arrayMatch[0]);
+      } catch {
+        throw new Error('슬라이드 JSON 파싱에 실패했습니다. 다시 시도해주세요.');
+      }
+      return validateLessonSlides(parsed, pageCount);
+    },
+  );
   return { slides, model: usedModel };
 }
 
@@ -2439,9 +2470,14 @@ ${buildItemWritingRules(params.grade, 'quiz')}
   ]
 }`;
 
-  let usedModel = '';
-  const raw = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.5, responseJson: true }, (model) => { usedModel = model; });
-  const data = parseQuizJson(raw, questionCount, types);
+  const { value: data, model: usedModel } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.5, responseJson: true, excludeModels }, value => { model = value; });
+      return { text, model };
+    },
+    raw => parseQuizJson(raw, questionCount, types),
+  );
   return { text: buildQuizHtml(data), model: usedModel };
 }
 
@@ -2509,18 +2545,26 @@ ${describeItemsForSolving(input)}
 반드시 문항 수(${input.items.length}개)와 같은 길이의 JSON 배열로만 응답하세요:
 [{"no":1,"answer":"답","defensibleAnswers":1,"solvable":true,"issues":[]}]`;
 
-  let usedModel = '';
-  const raw = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.1, responseJson: true }, model => { usedModel = model; });
-  const match = raw.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\[[\s\S]*\]/);
-  let parsed: unknown;
-  try {
-    parsed = match ? JSON.parse(match[0]) : null;
-  } catch {
-    parsed = null;
-  }
-  if (!Array.isArray(parsed) || parsed.length !== input.items.length) {
-    throw new Error('검증 결과를 읽지 못했습니다. 다시 시도해주세요.');
-  }
+  const { value: parsed, model: usedModel } = await generateParsed(
+    async excludeModels => {
+      let model = '';
+      const text = await aiGenerate(prompt, LESSON_SYSTEM_PROMPT, { temperature: 0.1, responseJson: true, excludeModels }, value => { model = value; });
+      return { text, model };
+    },
+    raw => {
+      const match = raw.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\[[\s\S]*\]/);
+      let parsed: unknown;
+      try {
+        parsed = match ? JSON.parse(match[0]) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!Array.isArray(parsed) || parsed.length !== input.items.length) {
+        throw new Error('검증 결과를 읽지 못했습니다. 다시 시도해주세요.');
+      }
+      return parsed as unknown[];
+    },
+  );
 
   const results = parsed.map((entry, index): ItemVerification => {
     const record = isObjectRecord(entry) ? entry : {};
@@ -2952,19 +2996,25 @@ ${templateNote}
 - promptTemplate: AI에게 보낼 완성형 지시문. 역할(예: 당신은 학교 업무에 능숙한 교사입니다), 작업 내용, 출력 형식(항목 구성·표 사용 여부·문체)을 대화에서 파악한 대로 충실히 담아 작성해.
 - promptTemplate 안에서 각 입력값을 반드시 {{field_0}}, {{field_1}} 형태의 자리표시자로 모두 참조해야 해. (file-upload 필드는 제외 — 파일은 자동으로 첨부됨)`;
   try {
-    let raw: string;
-    if (templateFile) {
-      const parts = [
-        { inlineData: { data: templateFile.base64.split(',')[1], mimeType: templateFile.mimeType } },
-        { text: prompt },
-      ];
-      raw = await aiGenerateMultipart(parts, '', { temperature: 0.3, responseJson: true });
-    } else {
-      raw = await aiGenerate(prompt, '', { temperature: 0.3, responseJson: true });
-    }
-    const match = raw.match(/\{[\s\S]*\}/);
-    if (!match) return null;
-    return JSON.parse(match[0]);
+    const { value } = await generateParsed(
+      async excludeModels => {
+        let model = '';
+        const onModel = (value: string) => { model = value; };
+        const text = templateFile
+          ? await aiGenerateMultipart([
+            { inlineData: { data: templateFile.base64.split(',')[1], mimeType: templateFile.mimeType } },
+            { text: prompt },
+          ], '', { temperature: 0.3, responseJson: true, excludeModels }, onModel)
+          : await aiGenerate(prompt, '', { temperature: 0.3, responseJson: true, excludeModels }, onModel);
+        return { text, model };
+      },
+      raw => {
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (!match) throw new Error('도구 설계 결과를 읽지 못했습니다.');
+        return JSON.parse(match[0]);
+      },
+    );
+    return value;
   } catch {
     return null;
   }

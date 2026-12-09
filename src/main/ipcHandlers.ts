@@ -262,7 +262,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
   };
 
   // ── AI Generation ─────────────────────────────────────────────────
-  ipcMain.handle('ai:generate', async (e, prompt: string, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean }) => {
+  ipcMain.handle('ai:generate', async (e, prompt: string, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean; excludeModels?: string[] }) => {
     validateGenerateArgs(prompt, systemInstruction, options);
     const { apiKey, apiTier } = requireActiveApi();
     const result = await generateContent(apiKey, prompt, { systemInstruction, ...options, apiTier });
@@ -270,7 +270,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
     return result;
   });
 
-  ipcMain.handle('ai:generate-multipart', async (e, parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean }) => {
+  ipcMain.handle('ai:generate-multipart', async (e, parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; useSearchGrounding?: boolean; requireSearchGrounding?: boolean; excludeModels?: string[] }) => {
     validateMultipartArgs(parts, systemInstruction, options);
     const { apiKey, apiTier } = requireActiveApi();
     const result = await generateContentMultipart(apiKey, parts, { systemInstruction, ...options, apiTier });
@@ -279,7 +279,7 @@ export function registerIpcHandlers(trustedRendererUrl: string): void {
   });
 
   // 스트리밍 생성 — 진행 중 텍스트를 'ai:stream-event'로 보내고 전체 텍스트를 반환한다.
-  ipcMain.handle('ai:generate-multipart-stream', async (e, requestId: unknown, parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean; useSearchGrounding?: boolean; requireSearchGrounding?: boolean }) => {
+  ipcMain.handle('ai:generate-multipart-stream', async (e, requestId: unknown, parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>, systemInstruction?: string, options?: { temperature?: number; maxOutputTokens?: number; responseJson?: boolean; useSearchGrounding?: boolean; requireSearchGrounding?: boolean; excludeModels?: string[] }) => {
     if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId)) {
       throw new Error('AI 요청 형식이 올바르지 않습니다.');
     }

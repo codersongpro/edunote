@@ -16,7 +16,12 @@ export interface GenerateOptions {
   responseJson?: boolean;
   useSearchGrounding?: boolean;
   requireSearchGrounding?: boolean;
+  // 형식이 맞지 않는 결과를 낸 모델을 빼고 다시 생성할 때 쓴다.
+  excludeModels?: string[];
 }
+
+const MAX_EXCLUDED_MODELS = 8;
+const MODEL_NAME_PATTERN = /^gemini-[a-z0-9.-]{1,60}$/;
 
 export interface MultipartPart {
   text?: string;
@@ -45,6 +50,12 @@ function validateOptions(options?: GenerateOptions): void {
   }
   if (options.requireSearchGrounding !== undefined && typeof options.requireSearchGrounding !== 'boolean') {
     throw new Error('AI 요청 옵션 형식이 올바르지 않습니다.');
+  }
+  if (options.excludeModels !== undefined) {
+    if (!Array.isArray(options.excludeModels) || options.excludeModels.length > MAX_EXCLUDED_MODELS ||
+      options.excludeModels.some(model => typeof model !== 'string' || !MODEL_NAME_PATTERN.test(model))) {
+      throw new Error('AI 요청 옵션 형식이 올바르지 않습니다.');
+    }
   }
   if (options.requireSearchGrounding === true && options.useSearchGrounding !== true) {
     throw new Error('검색 필수 옵션은 검색 사용 옵션과 함께 지정해야 합니다.');

@@ -71,8 +71,13 @@ export function discoverNewFreeModels(
     .map(item => item.name);
 }
 
-// 무료 모드 후보 순서: 이 키에서 쓸 수 있는 가장 새 무료 모델 → 다음으로 새 모델 → 한도 대비 Lite.
-// 같은 버전이면 Lite보다 일반 모델을 먼저 쓴다.
+// 자동 탐색으로 시도해 볼 새 모델 수의 상한. 같은 세대에 유료 전용 모델이 여럿 나와도
+// (예: gemini-4-argon·carbon·neon·hydrogen) 무료 모델을 놓치지 않을 만큼만 둔다.
+const MAX_AUTO_CANDIDATES = 4;
+
+// 무료 모드 후보 순서: 자동 탐색한 새 모델(시험) → 검증된 무료 모델(최신 우선, Lite는 안전판).
+// 새 모델은 유료 전용일 수 있으므로 검증된 후보 자리를 빼앗지 않게 앞에 덧붙이기만 한다.
+// 유료 전용이면 첫 실패 때 하루 동안 빠지므로, 다음 요청부터는 검증된 모델로 바로 간다.
 export function selectFreeModels(
   availableNames: string[],
   policy: readonly VerifiedModelPolicy[] = VERIFIED_GENERAL_MODELS,
@@ -81,22 +86,20 @@ export function selectFreeModels(
   const normalized = new Set(availableNames.map(name => name.replace(/^models\//, '')));
   const verified = policy
     .filter(model => normalized.has(model.name) && model.stable && model.generative && model.free)
-    .map(model => ({ name: model.name, order: model.releaseOrder }));
-  const auto = includeAuto ? discoverNewFreeModels(availableNames, policy) : [];
-  const ranked = [
-    ...auto.map(name => ({ name, order: modelVersionOrder(name) ?? 0 })),
-    ...verified,
-  ].sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)));
+    .map(model => ({ name: model.name, order: model.releaseOrder }))
+    .sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)));
 
-  const chain = ranked.slice(0, MAX_CHAIN_LENGTH - 1).map(item => item.name);
+  const verifiedChain = verified.slice(0, MAX_CHAIN_LENGTH - 1).map(item => item.name);
   // 한도가 넉넉한 검증된 Lite를 마지막 안전판으로 둔다.
-  const lite = verified.filter(item => isLiteName(item.name)).sort((a, b) => b.order - a.order)[0];
-  if (lite && !chain.includes(lite.name)) chain.push(lite.name);
-  for (const item of ranked) {
-    if (chain.length >= MAX_CHAIN_LENGTH) break;
-    if (!chain.includes(item.name)) chain.push(item.name);
+  const lite = verified.filter(item => isLiteName(item.name))[0];
+  if (lite && !verifiedChain.includes(lite.name)) verifiedChain.push(lite.name);
+  for (const item of verified) {
+    if (verifiedChain.length >= MAX_CHAIN_LENGTH) break;
+    if (!verifiedChain.includes(item.name)) verifiedChain.push(item.name);
   }
-  return { chain, autoDiscovered: chain.filter(name => auto.includes(name)) };
+
+  const auto = includeAuto ? discoverNewFreeModels(availableNames, policy).slice(0, MAX_AUTO_CANDIDATES) : [];
+  return { chain: [...auto, ...verifiedChain], autoDiscovered: auto };
 }
 
 // 무료 등급에서 아예 제공하지 않는 모델의 한도 오류("limit: 0").
@@ -208,4 +211,29 @@ export function isSearchGroundingUnavailableError(error: unknown): boolean {
   const mentionsSearchTool = /google search|search grounding|grounding with google|grounded generation|google_search/.test(text);
   const mentionsUnavailable = /not supported|unsupported|not available|unavailable|free tier|permission|not enabled|invalid argument/.test(text);
   return mentionsSearchTool && mentionsUnavailable;
+}
+
+// ─── 결과물이 반드시 나오도록 하는 비상 후보 ─────────────────────────────────
+// 검증 목록의 모델이 목록에서 사라졌거나 모델 목록 조회 자체가 실패해도 생성을 멈추지 않는다.
+// - 무료: 이 키의 목록에 있는 정식 일반 모델을 최신순으로 시도한다(무료 키는 과금되지 않는다).
+// - 유료: 과금 위험이 없는 검증 목록만, 목록 확인 없이 그대로 시도한다.
+export function selectEmergencyModels(
+  tier: ApiTier,
+  availableNames: string[] | null,
+  policy: readonly VerifiedModelPolicy[] = VERIFIED_GENERAL_MODELS,
+): string[] {
+  const verifiedNames = policy
+    .filter(model => model.stable && model.generative && (tier === 'free' ? model.free : model.paid))
+    .map(model => model.name);
+  const blind = tier === 'free'
+    ? selectFreeModels(verifiedNames, policy, false).chain
+    : selectVerifiedModels('paid', verifiedNames, policy);
+  if (tier !== 'free' || !availableNames) return blind;
+  const listed = [...new Set(availableNames.map(name => name.replace(/^models\//, '')))]
+    .map(name => ({ name, order: modelVersionOrder(name) }))
+    .filter((item): item is { name: string; order: number } => item.order !== null)
+    .sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)))
+    .map(item => item.name)
+    .slice(0, MAX_AUTO_CANDIDATES);
+  return [...new Set([...listed, ...blind])];
 }
