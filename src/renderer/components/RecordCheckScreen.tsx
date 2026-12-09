@@ -2,12 +2,13 @@
 // 개인정보 보호 원칙
 // 1) 파일은 이 기기에서만 읽고 점검한다. 규칙 점검은 네트워크를 쓰지 않는다.
 // 2) 올린 파일·점검 결과는 어디에도 저장하지 않는다(작업 임시저장·복원 대상도 아님). 「지우기」나 화면 종료로 사라진다.
+//    선생님이 남긴 '오류 아님'·'점검 완료' 표시만 내용을 알 수 없는 해시값으로 이 기기에 남긴다(recordReviewState).
 // 3) AI 정밀 점검은 기본으로 꺼져 있고, 이름·개인정보를 가린 글을 미리 보여 주고 동의를 받은 뒤에만 보낸다.
 // 4) 결과 복사·CSV 저장은 기본으로 학생 이름을 번호로 바꿔 내보낸다.
 
 import React from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileText, FileUp, Info, Loader2, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCopy, Download, Eraser, EyeOff, FileText, FileUp, Info, Loader2, RotateCcw, ScanSearch, ShieldCheck, Sparkles, UserCheck, Wand2, X,
 } from 'lucide-react';
 import { AppMode, SchoolLevel } from '../types';
 import { useGenerationTracker } from '../hooks/useGenerationTracker';
@@ -27,6 +28,8 @@ import type { IssueSeverity, RecordIssue } from '../lib/recordCheck';
 import { buildAiPayload, formatChunkForPrompt } from '../lib/recordAiPayload';
 import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
 import { reviewRecordChunk } from '../services/geminiService';
+import { issueReviewKey, loadReviewState, saveReviewState, studentReviewKey, toggleKey } from '../lib/recordReviewState';
+import type { ReviewState } from '../lib/recordReviewState';
 
 const inputClass = 'w-full px-3 py-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-sm text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
 const toolButtonClass = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#EDE8E1] dark:border-[#2E2822] text-xs text-[#57534E] dark:text-[#C4B8B0] disabled:opacity-40 hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420] whitespace-nowrap';
@@ -42,7 +45,9 @@ const SEVERITY_STYLE: Record<IssueSeverity, { badge: string; mark: string; icon:
 const LEVELS = [SchoolLevel.ELEMENTARY, SchoolLevel.MIDDLE, SchoolLevel.HIGH];
 
 // 문제 위치를 형광펜처럼 칠한 본문. 겹치는 구간은 더 심각한 문제의 색을 쓴다.
-function HighlightedText({ text, issues, activeId }: { text: string; issues: RecordIssue[]; activeId: string | null }) {
+const DISMISSED_MARK = 'bg-emerald-200/80 dark:bg-emerald-800/60';
+
+function HighlightedText({ text, issues, activeId, dismissed }: { text: string; issues: RecordIssue[]; activeId: string | null; dismissed: Set<string> }) {
   const spans = issues
     .filter(i => i.start !== undefined && i.end !== undefined && i.end > i.start)
     .sort((a, b) => a.start! - b.start!);
@@ -53,7 +58,7 @@ function HighlightedText({ text, issues, activeId }: { text: string; issues: Rec
     if (s.start! < pos) continue;
     if (s.start! > pos) parts.push(text.slice(pos, s.start));
     parts.push(
-      <mark key={s.id} className={`${SEVERITY_STYLE[s.severity].mark} rounded px-0.5 text-inherit ${activeId === s.id ? 'ring-2 ring-violet-500' : ''}`} title={s.message}>
+      <mark key={s.id} className={`${dismissed.has(s.id) ? DISMISSED_MARK : SEVERITY_STYLE[s.severity].mark} rounded px-0.5 text-inherit ${activeId === s.id ? 'ring-2 ring-violet-500' : ''}`} title={dismissed.has(s.id) ? `오류 아님으로 표시함: ${s.message}` : s.message}>
         {text.slice(s.start, s.end)}
       </mark>,
     );
@@ -98,6 +103,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   // 원문 미리보기: undefined = 닫힘, null = 첫 오류부터, 문자열 = 그 오류로 바로 이동
   const [previewIssue, setPreviewIssue] = React.useState<string | null | undefined>(undefined);
   const [originalTexts, setOriginalTexts] = React.useState<Map<string, string>>(() => new Map());
+  // 선생님 확인 표시('오류 아님', '점검 완료'). 해시값만 이 기기에 남는다.
+  const [review, setReview] = React.useState<ReviewState>(() => loadReviewState());
+  const updateReview = (next: ReviewState) => { setReview(next); saveReviewState(next); };
 
   const [aiOpen, setAiOpen] = React.useState(false);
   const [aiConsent, setAiConsent] = React.useState(false);
@@ -121,7 +129,22 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   }, [issues]);
   const label = React.useMemo(() => makeStudentLabeler(entries, hideNames), [entries, hideNames]);
   const students = React.useMemo(() => Array.from(new Set(entries.map(e => e.student))), [entries]);
-  const summary = summarizeIssues(issues);
+  const entryById = React.useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
+  const reviewKeyOf = React.useCallback((i: RecordIssue) => {
+    const e = entryById.get(i.entryId);
+    return e ? issueReviewKey(review.salt, e, i) : '';
+  }, [entryById, review.salt]);
+  const dismissed = React.useMemo(() => new Set(issues.filter(i => review.dismissed.has(reviewKeyOf(i))).map(i => i.id)), [issues, review.dismissed, reviewKeyOf]);
+  const toggleDismiss = (i: RecordIssue) => {
+    const key = reviewKeyOf(i);
+    if (key) updateReview(toggleKey(review, 'dismissed', key, !dismissed.has(i.id)));
+  };
+  const openIssues = issues.filter(i => !dismissed.has(i.id));
+  const summary = summarizeIssues(openIssues);
+  // 학생별 남은 문제(고쳐야 함·확인 필요)와 점검 완료 표시
+  const firstEntryOf = (student: string) => entries.find(e => e.student === student)!;
+  const remainingOf = (student: string) => openIssues.filter(i => i.severity !== 'info' && entryById.get(i.entryId)?.student === student).length;
+  const isDone = (student: string) => review.done.has(studentReviewKey(review.salt, firstEntryOf(student)));
 
   const addFiles = (list: FileList | File[]) => {
     const accepted = Array.from(list).filter(f => /\.(pdf|xlsx|csv|txt|hwpx|hwp|xls)$/i.test(f.name));
@@ -158,7 +181,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
       setOriginalTexts(new Map(merged.entries.map(e => [e.id, e.text])));
       setPreviewIssue(undefined);
       setRuleIssues(checkRecords(merged.entries, { level, rosterNames: names }));
-      setStudentFilter('');
+      // 여러 학생을 올리면 한 번에 한 명씩 본다. 아직 점검을 마치지 않은 첫 학생부터 연다.
+      const list = Array.from(new Set(merged.entries.map(e => e.student)));
+      const notDone = list.find(st => !review.done.has(studentReviewKey(review.salt, merged.entries.find(e => e.student === st)!)));
+      setStudentFilter(list.length > 1 ? notDone ?? list[0] : '');
     } catch (err) {
       if (runId !== runIdRef.current) return;
       setError(err instanceof RecordFileError ? err.message : `파일을 읽지 못했습니다. ${err instanceof Error ? err.message : ''}`.trim());
@@ -190,8 +216,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   const applyFixes = (entry: RecordEntry, only?: RecordIssue) => {
-    const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && !i.fromAi);
-    const aiTargets = only ? [] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && i.fromAi);
+    const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && !i.fromAi && !dismissed.has(i.id));
+    const aiTargets = only ? [] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && i.fromAi && !dismissed.has(i.id));
     const text = applyIssueFixes(entry.text, [...targets, ...aiTargets]);
     if (text === entry.text) return;
     const next = entries.map(e => (e.id === entry.id ? { ...e, text } : e));
@@ -267,16 +293,16 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
       const e = byId.get(i.entryId)!;
       const excerpt = i.start !== undefined && i.end !== undefined ? e.text.slice(i.start, i.end) : '';
       const hide = (t: string) => (hideNames ? maskNames(t, students) : t);
-      return [label(e), e.area, SEVERITY_LABELS[i.severity], i.category, hide(i.message), hide(excerpt), hide(i.replacement ?? '')];
+      return [label(e), e.area, SEVERITY_LABELS[i.severity], i.category, hide(i.message), hide(excerpt), hide(i.replacement ?? ''), dismissed.has(i.id) ? '오류 아님' : ''];
     });
   };
   const copyReport = async () => {
-    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `고쳐야 함 ${summary.error} · 확인 필요 ${summary.warning} · 참고 ${summary.info}`, ''];
-    for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
+    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `고쳐야 함 ${summary.error} · 확인 필요 ${summary.warning} · 참고 ${summary.info}${dismissed.size ? ` · 오류 아님 ${dismissed.size}` : ''}`, ''];
+    for (const [who, area, sev, cat, msg, excerpt, , checked] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}${checked ? ' → 선생님 확인: 오류 아님' : ''}`);
     if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
   };
   const saveCsv = async () => {
-    const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안'], ...exportRows()]);
+    const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안', '선생님 확인'], ...exportRows()]);
     try {
       const saved = await window.electronAPI.saveCsv(csv, `생기부_오류점검_${new Date().toISOString().slice(0, 10)}.csv`);
       if (saved) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 CSV로 저장했습니다.' : 'CSV로 저장했습니다(학생 이름 포함).' });
@@ -285,12 +311,38 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     }
   };
 
+  const multiStudent = students.length > 1;
+  const currentStudent = multiStudent ? (students.includes(studentFilter) ? studentFilter : students[0]) : '';
+  const studentIndex = multiStudent ? students.indexOf(currentStudent) : -1;
+  const goStudent = (step: number) => {
+    if (!multiStudent) return;
+    setStudentFilter(students[(studentIndex + step + students.length) % students.length]);
+    window.requestAnimationFrame(() => document.getElementById('record-student-nav')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  const doneCount = multiStudent ? students.filter(isDone).length : 0;
+  const toggleDone = () => {
+    if (!currentStudent) return;
+    const nowDone = !isDone(currentStudent);
+    updateReview(toggleKey(review, 'done', studentReviewKey(review.salt, firstEntryOf(currentStudent)), nowDone));
+    if (nowDone) {
+      // 점검을 마치면 아직 끝내지 않은 다음 학생으로 넘어간다.
+      const order = [...students.slice(studentIndex + 1), ...students.slice(0, studentIndex)];
+      const next = order.find(st => !isDone(st));
+      if (next) { setStudentFilter(next); window.requestAnimationFrame(() => document.getElementById('record-student-nav')?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }
+      else notifyToast({ type: 'success', title: '모든 학생의 점검을 마쳤습니다.' });
+    }
+  };
+  const resetReview = () => {
+    if (!window.confirm('이 기기에 남긴 \'오류 아님\'·\'점검 완료\' 표시를 모두 지울까요?')) return;
+    updateReview({ salt: review.salt, dismissed: new Set(), done: new Set() });
+  };
+
   // ─── 걸러 보기 ───
   const q = search.trim();
   const visibleIssues = (entry: RecordEntry) => (issuesByEntry.get(entry.id) ?? []).filter(i =>
     severityFilter[i.severity] && (!categoryFilter || i.category === categoryFilter) && (!q || i.message.includes(q)));
   const visibleEntries = entries.filter(e =>
-    (!studentFilter || e.student === studentFilter)
+    (!multiStudent || e.student === currentStudent)
     && (!q || e.text.includes(q) || e.area.includes(q) || visibleIssues(e).length > 0)
     && (!onlyWithIssues || visibleIssues(e).length > 0));
   const groups = students
@@ -299,7 +351,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const studentCount = students.filter(s => s !== UNKNOWN_STUDENT).length;
   const hasSource = (parsed?.sources?.length ?? 0) > 0;
   const canPreview = (entry: RecordEntry) => hasSource && !!entry.sourceId;
-  const previewIssues = entries.filter(e => !studentFilter || e.student === studentFilter).flatMap(visibleIssues);
+  // 원문 미리보기는 모든 학생 파일을 오갈 수 있게 전체 문제를 넘기고, 지금 보는 학생의 첫 문제부터 연다.
+  const previewIssues = entries.flatMap(visibleIssues);
+  const studentPreviewIssues = entries.filter(e => !multiStudent || e.student === currentStudent).flatMap(visibleIssues);
   const maskText = (t: string) => (hideNames ? maskNames(t, students) : t);
 
   return (
@@ -326,7 +380,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <p className="font-semibold">이 기능은 파일을 외부로 보내지 않습니다.</p>
-            <p className="text-xs sm:text-sm opacity-90">파일은 이 기기에서만 읽고 점검하며 인터넷 연결 없이도 동작합니다. 올린 파일과 결과는 저장하지 않으므로 「지우기」를 누르거나 앱을 닫으면 사라집니다. AI 정밀 점검은 직접 켤 때만, 이름을 가린 내용을 확인받은 뒤 보냅니다.</p>
+            <p className="text-xs sm:text-sm opacity-90">파일은 이 기기에서만 읽고 점검하며 인터넷 연결 없이도 동작합니다. 올린 파일과 결과는 저장하지 않으므로 「지우기」를 누르거나 앱을 닫으면 사라집니다. 선생님이 남긴 '오류 아님'·'점검 완료' 표시는 학생 이름과 글을 알 수 없는 암호값으로만 이 기기에 남아, 같은 파일을 다시 올리면 이어서 점검할 수 있습니다. AI 정밀 점검은 직접 켤 때만, 이름을 가린 내용을 확인받은 뒤 보냅니다.</p>
           </div>
         </div>
 
@@ -416,6 +470,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <Stat label="확인 필요" value={summary.warning} tone="warning" />
                 <Stat label="참고" value={summary.info} tone="info" />
               </div>
+              {dismissed.size > 0 && <p className="flex gap-1.5 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />선생님이 '오류 아님'으로 표시한 {dismissed.size}개는 개수에서 뺐고 초록색으로 보여 줍니다.</p>}
               {(parsed.excludedFields ?? 0) > 0 && (
                 <p className="flex gap-1.5 text-xs text-emerald-700 dark:text-emerald-300"><ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />인적사항과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소) {parsed.excludedFields}줄은 기록이 아니므로 점검하지 않고 AI로도 보내지 않습니다.</p>
               )}
@@ -440,6 +495,41 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               {ai.status === 'done' && !ai.error && <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">AI 제안 {aiIssues.length}개를 'AI 검토'로 표시했습니다. AI 제안은 틀릴 수 있으니 기재요령과 대조해 주세요.</p>}
             </section>
 
+            {multiStudent && (
+              <section id="record-student-nav" aria-label="학생별 점검" className={`${cardClass} sticky top-0 z-10 p-3 space-y-2 shadow-sm scroll-mt-2`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => goStudent(-1)} aria-label="이전 학생" className="p-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420]"><ChevronLeft className="w-4 h-4" /></button>
+                  <select value={currentStudent} onChange={e => setStudentFilter(e.target.value)} className={`${selectClass} text-sm font-semibold min-w-0 flex-1 sm:flex-none sm:min-w-[14rem]`} aria-label="점검할 학생">
+                    {students.map((st, k) => {
+                      const left = remainingOf(st);
+                      return <option key={st} value={st}>{k + 1}/{students.length} · {label(firstEntryOf(st))} · {isDone(st) ? '점검 완료' : left ? `남은 문제 ${left}` : '문제 없음'}</option>;
+                    })}
+                  </select>
+                  <button type="button" onClick={() => goStudent(1)} aria-label="다음 학생" className="p-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] hover:bg-[#FAF9F7] dark:hover:bg-[#2A2420]"><ChevronRight className="w-4 h-4" /></button>
+                  <button type="button" onClick={toggleDone} aria-pressed={isDone(currentStudent)}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap ${isDone(currentStudent) ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 hover:bg-emerald-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}>
+                    <UserCheck className="w-4 h-4" /> {isDone(currentStudent) ? '점검 완료됨 (되돌리기)' : '이 학생 점검 완료 → 다음'}
+                  </button>
+                  <span className="ml-auto text-xs text-[#78716C] dark:text-[#9C8F87] whitespace-nowrap">점검 완료 {doneCount} / {students.length}명</span>
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="list">
+                  {students.map(st => {
+                    const left = remainingOf(st);
+                    const done = isDone(st);
+                    const active = st === currentStudent;
+                    return (
+                      <button key={st} type="button" role="listitem" onClick={() => setStudentFilter(st)} aria-current={active ? 'true' : undefined}
+                        className={`flex items-center gap-1 shrink-0 px-2.5 py-1 rounded-full text-xs border ${active ? 'border-violet-500 ring-2 ring-violet-500/30 font-semibold' : 'border-[#E7E5E4] dark:border-[#2E2822]'} ${done ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-white dark:bg-[#171210] text-[#57534E] dark:text-[#C4B8B0]'}`}>
+                        {done && <Check className="w-3 h-3" />}
+                        <span className="max-w-[8rem] truncate">{label(firstEntryOf(st))}</span>
+                        {!done && left > 0 && <span className="px-1.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 text-[10px] font-semibold">{left}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             <section className={`${cardClass} p-3 flex flex-wrap items-center gap-2`}>
               {(['error', 'warning', 'info'] as IssueSeverity[]).map(s => (
                 <button key={s} type="button" aria-pressed={severityFilter[s]} onClick={() => setSeverityFilter(prev => ({ ...prev, [s]: !prev[s] }))}
@@ -451,13 +541,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <option value="">모든 분류</option>
                 {ISSUE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
-              <select value={studentFilter} onChange={e => setStudentFilter(e.target.value)} className={`${selectClass} py-1 text-xs max-w-[10rem]`} aria-label="학생">
-                <option value="">모든 학생</option>
-                {students.map(s => { const first = entries.find(e => e.student === s)!; return <option key={s} value={s}>{label(first)}</option>; })}
-              </select>
               <input value={search} onChange={e => setSearch(e.target.value)} placeholder="찾기" className={`${inputClass} py-1 text-xs flex-1 min-w-[8rem]`} aria-label="결과에서 찾기" />
               {hasSource && (
-                <button type="button" onClick={() => setPreviewIssue(null)} disabled={previewIssues.length === 0}
+                <button type="button" onClick={() => setPreviewIssue(studentPreviewIssues[0]?.id ?? null)} disabled={previewIssues.length === 0}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap">
                   <FileText className="w-3.5 h-3.5" /> 원문에서 오류 보기
                 </button>
@@ -465,12 +551,15 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0]">
                 <input type="checkbox" checked={onlyWithIssues} onChange={e => setOnlyWithIssues(e.target.checked)} className="accent-violet-600" /> 문제 있는 항목만
               </label>
+              {(review.dismissed.size > 0 || review.done.size > 0) && (
+                <button type="button" onClick={resetReview} className={toolButtonClass} title="이 기기에 남긴 확인 표시 지우기"><RotateCcw className="w-3.5 h-3.5" /> 확인 표시 초기화</button>
+              )}
             </section>
 
             {groups.length === 0 ? (
               <div className={`${cardClass} p-8 text-center`}>
                 <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500" />
-                <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">{issues.length === 0 ? '규칙 점검에서 찾은 문제가 없습니다.' : '지금 조건에 맞는 항목이 없습니다. 걸러 보기 조건을 바꿔 보세요.'}</p>
+                <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">{issues.length === 0 ? '규칙 점검에서 찾은 문제가 없습니다.' : multiStudent ? '이 학생은 지금 조건에 맞는 문제가 없습니다. 다음 학생으로 넘어가 주세요.' : '지금 조건에 맞는 항목이 없습니다. 걸러 보기 조건을 바꿔 보세요.'}</p>
               </div>
             ) : groups.map(({ student, list }) => (
               <section key={student} className={`${cardClass} overflow-hidden`}>
@@ -478,7 +567,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <div className="divide-y divide-[#EDE8E1] dark:divide-[#2E2822]">
                   {list.map(entry => {
                     const shown = visibleIssues(entry);
-                    const fixable = (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined);
+                    const fixable = (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && !dismissed.has(i.id));
                     return (
                       <article key={entry.id} className="p-4 grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                         <div className="min-w-0 space-y-2">
@@ -487,7 +576,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                             {entry.kind !== 'other' && entry.area !== AREA_KIND_LABELS[entry.kind] && <span className="text-[11px] text-[#A8A29E]">{AREA_KIND_LABELS[entry.kind]}</span>}
                             <span className="text-[11px] text-[#A8A29E]">{entry.text.length.toLocaleString()}자</span>
                           </div>
-                          <HighlightedText text={entry.text} issues={issuesByEntry.get(entry.id) ?? []} activeId={activeIssue} />
+                          <HighlightedText text={entry.text} issues={issuesByEntry.get(entry.id) ?? []} activeId={activeIssue} dismissed={dismissed} />
                           <div className="flex flex-wrap gap-2">
                             {fixable.length > 0 && <button type="button" onClick={() => applyFixes(entry)} className={toolButtonClass}><Wand2 className="w-3.5 h-3.5" /> 고침 제안 모두 적용 ({fixable.length})</button>}
                             <button type="button" onClick={() => copyEntry(entry)} disabled={!entry.text} className={toolButtonClass}><ClipboardCopy className="w-3.5 h-3.5" /> 글 복사</button>
@@ -496,25 +585,32 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                         <ul className="space-y-1.5 min-w-0">
                           {shown.length === 0 && <li className="text-xs text-[#A8A29E]">표시할 문제가 없습니다.</li>}
                           {shown.map(i => {
-                            const Icon = SEVERITY_STYLE[i.severity].icon;
+                            const ok = dismissed.has(i.id);
+                            const Icon = ok ? CheckCircle2 : SEVERITY_STYLE[i.severity].icon;
                             return (
-                              <li key={i.id} onMouseEnter={() => setActiveIssue(i.id)} onMouseLeave={() => setActiveIssue(null)} className="flex gap-2 rounded-lg p-2 bg-[#FAF9F7] dark:bg-[#171210]">
-                                <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${i.severity === 'error' ? 'text-red-500' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
+                              <li key={i.id} onMouseEnter={() => setActiveIssue(i.id)} onMouseLeave={() => setActiveIssue(null)} className={`flex gap-2 rounded-lg p-2 ${ok ? 'bg-emerald-50 dark:bg-emerald-950/30 ring-1 ring-emerald-200 dark:ring-emerald-900' : 'bg-[#FAF9F7] dark:bg-[#171210]'}`}>
+                                <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${ok ? 'text-emerald-600' : i.severity === 'error' ? 'text-red-500' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${SEVERITY_STYLE[i.severity].badge}`}>{SEVERITY_LABELS[i.severity]}</span>
+                                    {ok
+                                      ? <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">오류 아님</span>
+                                      : <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${SEVERITY_STYLE[i.severity].badge}`}>{SEVERITY_LABELS[i.severity]}</span>}
                                     <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}</span>
                                   </div>
-                                  <p className="mt-0.5 text-xs leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{hideNames ? maskNames(i.message, students) : i.message}</p>
+                                  <p className={`mt-0.5 text-xs leading-relaxed break-words ${ok ? 'text-[#78716C] dark:text-[#9C8F87]' : 'text-[#1C1917] dark:text-[#F0EBE6]'}`}>{hideNames ? maskNames(i.message, students) : i.message}</p>
                                 </div>
                                 <div className="self-start flex flex-col gap-1">
+                                  <button type="button" onClick={() => toggleDismiss(i)} aria-pressed={ok} title={ok ? '다시 오류로 표시' : '선생님이 확인해 보니 오류가 아니면 눌러 초록색으로 바꿉니다'}
+                                    className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded-md whitespace-nowrap ${ok ? 'border border-[#E7E5E4] dark:border-[#2E2822] text-[#57534E] dark:text-[#C4B8B0] hover:bg-white dark:hover:bg-[#2A2420]' : 'border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'}`}>
+                                    {ok ? <><RotateCcw className="w-3 h-3" /> 되돌리기</> : <><Check className="w-3 h-3" /> 오류 아님</>}
+                                  </button>
                                   {canPreview(entry) && (
                                     <button type="button" onClick={() => setPreviewIssue(i.id)} title="올린 원문에서 이 오류 위치 보기"
                                       className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap">
                                       <FileText className="w-3 h-3" /> 원문
                                     </button>
                                   )}
-                                  {i.replacement !== undefined && (
+                                  {i.replacement !== undefined && !ok && (
                                     <button type="button" onClick={() => applyFixes(entry, i)} className="text-[11px] px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap">적용</button>
                                   )}
                                 </div>
@@ -542,6 +638,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           label={label}
           mask={maskText}
           initialIssueId={previewIssue}
+          dismissed={dismissed}
+          onToggleDismiss={toggleDismiss}
           onClose={() => setPreviewIssue(undefined)}
         />
       )}

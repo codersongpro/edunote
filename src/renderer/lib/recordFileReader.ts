@@ -28,10 +28,19 @@ export async function loadPdfjs() {
   return pdfjs;
 }
 
+/**
+ * 한글 PDF를 읽고 그리는 데 필요한 문자 지도(CMap)·표준 글꼴 위치. 앱에 함께 들어 있는 사본을 쓴다.
+ * 글꼴을 넣지 않은 PDF는 이것이 없으면 글자가 빠지거나 빈 쪽으로 그려진다.
+ */
+export function pdfjsResourceOptions(): { cMapUrl: string; cMapPacked: true; standardFontDataUrl: string } {
+  const base = new URL('pdfjs/', document.baseURI).href; // 앱 화면(index.html)과 같은 폴더의 pdfjs/
+  return { cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/` };
+}
+
 async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; pages: PdfPageInfo[]; data: Uint8Array }> {
   const pdfjs = await loadPdfjs();
   const data = new Uint8Array(buffer.slice(0)); // pdf.js가 넘겨받은 버퍼를 비우므로 미리보기용 사본을 둔다
-  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), disableFontFace: true, useSystemFonts: false });
+  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), disableFontFace: true, useSystemFonts: false, ...pdfjsResourceOptions() });
   const doc = await task.promise;
   try {
     if (doc.numPages > MAX_PDF_PAGES) throw new RecordFileError(`PDF가 너무 깁니다(${doc.numPages}쪽). ${MAX_PDF_PAGES}쪽 이하로 나눠 올려 주세요.`);

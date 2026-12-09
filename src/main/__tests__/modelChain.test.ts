@@ -44,14 +44,14 @@ describe('buildModelChain', () => {
 });
 
 describe('selectVerifiedModels', () => {
-  it('무료 모드는 가장 새 검증 모델을 먼저 쓰고 Lite를 안전판으로 둔다', () => {
+  it('무료 모드는 빠른 Lite를 먼저 쓰고 일반 Flash를 그다음에 둔다', () => {
     expect(selectVerifiedModels('free', [
       'models/gemini-3.5-flash-lite',
       'models/gemini-3.8-flash',
-    ])).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+    ])).toEqual(['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
   });
 
-  it('무료 후보가 많으면 최신 두 모델 다음에 최신 Lite를 둔다', () => {
+  it('무료 후보가 많으면 최신 Lite 두 개 다음에 최신 일반 모델 두 개를 둔다', () => {
     expect(selectVerifiedModels('free', [
       'gemini-3.8-flash',
       'gemini-3.7-flash',
@@ -59,9 +59,10 @@ describe('selectVerifiedModels', () => {
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
     ])).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
       'gemini-3.8-flash',
       'gemini-3.7-flash',
-      'gemini-3.5-flash-lite',
     ]);
   });
 
@@ -76,16 +77,16 @@ describe('selectVerifiedModels', () => {
     ]);
   });
 
-  it('유료 모드는 기존 Pro → Flash → Lite 우선순위를 유지한다', () => {
+  it('유료 모드도 빠른 Lite를 먼저 쓰고 같은 계열은 최신부터 쓴다', () => {
     const policy: VerifiedModelPolicy[] = [
       { name: 'gemini-4-flash', releaseOrder: 400, free: false, paid: true, stable: true, generative: true, paidPriority: 1 },
       { name: 'gemini-3-pro', releaseOrder: 300, free: false, paid: true, stable: true, generative: true, paidPriority: 0 },
       { name: 'gemini-5-flash-lite', releaseOrder: 500, free: false, paid: true, stable: true, generative: true, paidPriority: 2 },
     ];
     expect(selectVerifiedModels('paid', policy.map(model => model.name), policy)).toEqual([
-      'gemini-3-pro',
-      'gemini-4-flash',
       'gemini-5-flash-lite',
+      'gemini-4-flash',
+      'gemini-3-pro',
     ]);
   });
 
@@ -214,15 +215,20 @@ describe('무료 모드 새 모델 자동 탐색', () => {
     ])).toEqual(['gemini-4.1-flash-lite', 'gemini-4-hydrogen']);
   });
 
-  it('새 모델을 맨 앞에 두고 검증된 Lite를 안전판으로 남긴다', () => {
+  it('Lite는 검증된 가장 새 Lite보다 새 것이면 자동으로 찾는다', () => {
+    expect(discoverNewFreeModels(['gemini-3.8-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])).toEqual(['gemini-3.8-flash-lite']);
+  });
+
+  it('새 Lite를 맨 앞에, 새 일반 모델은 검증된 Lite 다음에 둔다', () => {
     expect(selectFreeModels([
       'gemini-4-hydrogen',
+      'gemini-3.8-flash-lite',
       'gemini-3.8-flash',
       'gemini-3.7-flash',
       'gemini-3.5-flash-lite',
     ])).toEqual({
-      chain: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite'],
-      autoDiscovered: ['gemini-4-hydrogen'],
+      chain: ['gemini-3.8-flash-lite', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash'],
+      autoDiscovered: ['gemini-3.8-flash-lite', 'gemini-4-hydrogen'],
     });
   });
 
@@ -238,8 +244,9 @@ describe('무료 모드 새 모델 자동 탐색', () => {
     ]);
     expect(autoDiscovered).toEqual(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon']);
     expect(chain).toEqual([
+      'gemini-3.5-flash-lite',
       'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon',
-      'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite',
+      'gemini-3.8-flash', 'gemini-3.7-flash',
     ]);
   });
 

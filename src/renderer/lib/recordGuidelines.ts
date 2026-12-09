@@ -16,6 +16,7 @@ export const BANNED_LANGUAGE_TESTS = [
 
 // 영문 입력 예외로 기재요령이 든 일반화된 명사와 자주 쓰는 단위·약어
 export const ALLOWED_ENGLISH = new Set([
+  'pH',
   'CEO', 'PD', 'UCC', 'IT', 'POP', 'CF', 'TV', 'PAPS', 'SNS', 'PPT', 'AI',
   'PC', 'CD', 'DVD', 'USB', 'QR', 'VR', 'AR', 'OX', 'DNA', 'PET', 'LED', 'CCTV', 'GPS', 'SW', 'ICT', 'STEAM',
   'cm', 'mm', 'm', 'km', 'g', 'kg', 'mg', 'L', 'mL', 'ml', 'kcal', 'cal', 'W', 'V', 'A', 'Hz',

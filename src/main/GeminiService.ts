@@ -109,8 +109,21 @@ const LAST_ROUND_MAX_WAIT_MS = 60_000;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-// 무료 등급 분당 15회 제한 대응 — 호출 간 최소 4초 간격 (일괄 생성 시 429 연쇄 방지)
-const freeTierPacer = new RequestPacer(4_000);
+// 무료 등급 분당 요청 제한 대응 — 같은 모델 호출 사이에 최소 4초 간격을 둔다(일괄 생성 시 429 연쇄 방지).
+// 무료 한도는 모델마다 따로 매겨지므로, 다른 모델로 넘어갈 때는 기다리지 않는다.
+const FREE_TIER_INTERVAL_MS = 4_000;
+const freeTierPacers = new Map<string, RequestPacer>();
+function freeTierPacer(model: string): RequestPacer {
+  let pacer = freeTierPacers.get(model);
+  if (!pacer) {
+    pacer = new RequestPacer(FREE_TIER_INTERVAL_MS);
+    freeTierPacers.set(model, pacer);
+  }
+  return pacer;
+}
+
+// 출력 한도에 한 번 걸린 모델 — 다음부터는 처음부터 출력 상한 없이 요청해 같은 생성을 두 번 하지 않는다.
+const uncappedModels = new Set<string>();
 
 // 응답 시간 초과 — 모델이 느린 것일 수 있으므로 모델 체인은 다음 후보로 넘어간다.
 class RequestTimeoutError extends Error {
@@ -243,8 +256,8 @@ async function resolveModelSelection(
       verificationStatus: 'verified',
       checkedAt: discovery.checkedAt,
       selectionReason: apiTier === 'free'
-        ? `이 키에서 쓸 수 있는 가장 새 무료 정식 모델을 먼저 쓰고, 한도를 넘으면 다음 모델과 검증된 Lite로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
-        : '공식 정책에서 유료 제공·정식 지원·생성 가능 여부를 확인한 뒤, 기존 Pro → Flash → Lite 우선순위와 계열별 최신 순서로 선택했습니다.',
+        ? `빠른 모델 우선: 이 키에서 쓸 수 있는 가장 새 무료 Lite 모델을 먼저 쓰고, 한도를 넘거나 결과를 내지 못하면 일반 Flash 모델로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
+        : '빠른 모델 우선: 공식 정책에서 유료 제공·정식 지원·생성 가능 여부를 확인한 모델 중 Lite → Flash 순서, 계열별 최신 순서로 선택했습니다.',
       autoDiscovered,
     };
   }
@@ -329,6 +342,7 @@ export function resetModelCache(): void {
   quotaBlockedModels.clear();
   notFreeModels.clear();
   saveNotFreeModels();
+  uncappedModels.clear();
   availableModelsCache.clear();
   lastVerifiedModels.clear();
   lastUsedModels.clear();
@@ -478,8 +492,8 @@ async function generateWithModelChain<T>(
   };
 
   const attempt = async (model: string, withTools: boolean, uncapped: boolean): Promise<T> => {
-    if (apiTier === 'free') await freeTierPacer.reserve();
-    return doCall(model, withTools, uncapped);
+    if (apiTier === 'free') await freeTierPacer(model).reserve();
+    return doCall(model, withTools, uncapped || uncappedModels.has(model));
   };
 
   // 한 모델로 결과를 얻으면 { ok: true }, 다음 모델로 넘어가야 하면 { ok: false }.
@@ -526,8 +540,9 @@ async function generateWithModelChain<T>(
         }
 
         // 출력 한도 도달: 최신 모델은 내부 사고 토큰도 상한에 포함하므로, 상한을 풀고 같은 모델로 한 번 더.
-        if (hasTokenCap && !uncapped && isOutputLimitError(error)) {
+        if (hasTokenCap && !uncapped && !uncappedModels.has(model) && isOutputLimitError(error)) {
           uncapped = true;
+          uncappedModels.add(model);
           console.warn(`[${model}] 출력 한도 도달 → 출력 상한 없이 같은 모델로 재시도`);
           continue;
         }

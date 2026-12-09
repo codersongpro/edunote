@@ -4,6 +4,7 @@ import { resolve } from 'path';
 import { readFileSync } from 'fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { pdfjsAssets } from './vite.pdfjs-assets';
 
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8')) as { version: string };
 
@@ -34,7 +35,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  plugins: [react(), sandboxHeaders()],
+  plugins: [react(), sandboxHeaders(), pdfjsAssets()],
   css: {
     postcss: resolve(__dirname, 'postcss.config.js'),
   },
