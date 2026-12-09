@@ -212,3 +212,28 @@ export function isSearchGroundingUnavailableError(error: unknown): boolean {
   const mentionsUnavailable = /not supported|unsupported|not available|unavailable|free tier|permission|not enabled|invalid argument/.test(text);
   return mentionsSearchTool && mentionsUnavailable;
 }
+
+// ─── 결과물이 반드시 나오도록 하는 비상 후보 ─────────────────────────────────
+// 검증 목록의 모델이 목록에서 사라졌거나 모델 목록 조회 자체가 실패해도 생성을 멈추지 않는다.
+// - 무료: 이 키의 목록에 있는 정식 일반 모델을 최신순으로 시도한다(무료 키는 과금되지 않는다).
+// - 유료: 과금 위험이 없는 검증 목록만, 목록 확인 없이 그대로 시도한다.
+export function selectEmergencyModels(
+  tier: ApiTier,
+  availableNames: string[] | null,
+  policy: readonly VerifiedModelPolicy[] = VERIFIED_GENERAL_MODELS,
+): string[] {
+  const verifiedNames = policy
+    .filter(model => model.stable && model.generative && (tier === 'free' ? model.free : model.paid))
+    .map(model => model.name);
+  const blind = tier === 'free'
+    ? selectFreeModels(verifiedNames, policy, false).chain
+    : selectVerifiedModels('paid', verifiedNames, policy);
+  if (tier !== 'free' || !availableNames) return blind;
+  const listed = [...new Set(availableNames.map(name => name.replace(/^models\//, '')))]
+    .map(name => ({ name, order: modelVersionOrder(name) }))
+    .filter((item): item is { name: string; order: number } => item.order !== null)
+    .sort((a, b) => b.order - a.order || Number(isLiteName(a.name)) - Number(isLiteName(b.name)))
+    .map(item => item.name)
+    .slice(0, MAX_AUTO_CANDIDATES);
+  return [...new Set([...listed, ...blind])];
+}
