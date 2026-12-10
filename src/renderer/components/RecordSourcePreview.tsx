@@ -92,7 +92,9 @@ function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect }: {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = React.useState(false);
-  const [rendered, setRendered] = React.useState(false);
+  // 어떤 문서를 그렸는지 기억한다. 문서가 바뀌면 다시 그린다.
+  const [renderedDoc, setRenderedDoc] = React.useState<PdfDoc | null>(null);
+  const rendered = !!doc && renderedDoc === doc;
 
   React.useEffect(() => {
     const el = wrapRef.current;
@@ -119,7 +121,7 @@ function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect }: {
       if (!ctx) return;
       task = page.render({ canvasContext: ctx, viewport, canvas });
       await task.promise.catch(() => undefined);
-      if (!cancelled) setRendered(true);
+      if (!cancelled) setRenderedDoc(doc);
     })();
     return () => { cancelled = true; task?.cancel(); };
   }, [visible, doc, pageIndex, rendered]);
@@ -306,10 +308,11 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
         </header>
 
         <div ref={scrollRef} className="flex-1 overflow-auto px-2 sm:px-6 py-4 pb-48">
+          {/* 파일을 바꾸면 보기를 새로 만든다. 그대로 두면 앞 파일의 쪽 그림 위에 새 파일의 오류 표시가 그려진다. */}
           {!source ? <p className="p-6 text-sm">원문이 없습니다.</p>
             : source.kind === 'pdf' && source.pdf
-              ? <PdfView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />
-              : <TextView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />}
+              ? <PdfView key={source.id} source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />
+              : <TextView key={source.id} source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />}
           {marks.length === 0 && <p className="mt-4 text-center text-sm text-[#57534E] dark:text-[#C4B8B0]">지금 조건에 맞는 오류가 없습니다.</p>}
         </div>
 
