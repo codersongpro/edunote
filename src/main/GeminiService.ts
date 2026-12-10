@@ -6,9 +6,7 @@ import {
   VERIFIED_GENERAL_MODELS,
   LastVerifiedModelCache,
   selectVerifiedModels,
-  selectFreeModels,
-  selectEmergencyModels,
-  modelVersionOrder,
+  selectPaidEmergencyModels,
   isZeroQuotaError,
   type ApiTier,
   getRetryDelayMs,
@@ -34,8 +32,8 @@ const quotaBlockedModels = new Map<string, number>();
 const NOT_FREE_BLOCK_MS = 24 * 60 * 60 * 1000;
 
 // 무료로 쓸 수 없다고 확인된 모델 → 차단 해제 시각. 웹판은 새로고침해도 다시 헛시도하지 않도록
-// 브라우저 저장소에 남긴다(모델 이름과 시각만 저장한다). 데스크톱은 앱이 켜져 있는 동안 유지된다.
-const NOT_FREE_STORAGE_KEY = 'edunote.notFreeModels';
+// 브라우저 저장소에 남긴다(키 식별자, 요금제, 모델 이름, 시각을 저장한다). 데스크톱은 앱이 켜져 있는 동안 유지된다.
+const NOT_FREE_STORAGE_KEY = 'edunote.notFreeModelsByKey';
 const notFreeModels = new Map<string, number>(loadNotFreeModels());
 
 function browserStorage(): Storage | null {
@@ -54,7 +52,7 @@ function loadNotFreeModels(): Array<[string, number]> {
     const now = Date.now();
     return Object.entries(parsed as Record<string, unknown>)
       .filter((entry): entry is [string, number] =>
-        /^gemini-[a-z0-9.-]{1,60}$/.test(entry[0]) && typeof entry[1] === 'number' && entry[1] > now && entry[1] <= now + NOT_FREE_BLOCK_MS);
+        /^[a-f0-9]{16}:\d+:free:gemini-[a-z0-9.-]{1,60}$/.test(entry[0]) && typeof entry[1] === 'number' && entry[1] > now && entry[1] <= now + NOT_FREE_BLOCK_MS);
   } catch {
     return [];
   }
@@ -87,12 +85,10 @@ function isNotFree(model: string): boolean {
 
 // 쿼터 초과 시 재시도 대기 시간 (60초)
 const QUOTA_COOLDOWN_MS = 60_000;
+const SAME_MODEL_RETRY_MAX_WAIT_MS = 15_000;
 
 // 일일 한도 소진 모델의 차단 시간 (10분) — 매분 재시도해도 의미가 없으므로 길게 둔다
 const DAILY_QUOTA_COOLDOWN_MS = 10 * 60_000;
-
-// 분당 제한일 때 같은 모델로 재시도하기 위해 기다려줄 수 있는 최대 시간
-const SAME_MODEL_RETRY_MAX_WAIT_MS = 15_000;
 
 // AI 호출 최대 대기 시간 (90초) — 응답이 멈춰도 무한정 기다리지 않도록
 const REQUEST_TIMEOUT_MS = 90_000;
@@ -217,35 +213,27 @@ async function resolveModelSelection(
   const discovery = await discoverAvailableModelNames(ai, apiKey, forceRefresh);
   const keyId = modelKeyId(apiKey);
   if (discovery.names !== null) {
-    const freeSelection = apiTier === 'free' ? selectFreeModels(discovery.names) : null;
-    let chain = freeSelection ? freeSelection.chain : selectVerifiedModels(apiTier, discovery.names);
-    let autoDiscovered = freeSelection?.autoDiscovered ?? [];
-    if (chain.length === 0) {
-      // 검증된 모델이 목록에 없어도 멈추지 않는다 — 비상 후보로 결과물을 끝까지 만든다.
-      chain = selectEmergencyModels(apiTier, discovery.names);
-      const verifiedNames = new Set(VERIFIED_GENERAL_MODELS.map(model => model.name));
-      autoDiscovered = chain.filter(model => !verifiedNames.has(model));
-      return {
-        chain,
-        available: discovery.names.map(name => name.replace(/^models\//, '')).filter(name => name.startsWith('gemini-')).sort(),
-        listFailed: false,
-        verificationStatus: 'latest-unconfirmed',
-        checkedAt: discovery.checkedAt,
-        selectionReason: '이 키의 목록에서 앱이 검증한 모델을 찾지 못해, 쓸 수 있는 정식 모델을 최신순으로 시도합니다.',
-        autoDiscovered,
-      };
+    const listed = selectVerifiedModels(
+      apiTier,
+      discovery.names,
+      VERIFIED_GENERAL_MODELS,
+      apiTier === 'paid' ? discovery.names.length : undefined,
+    );
+    if (apiTier === 'free' && listed.length === 0) {
+      throw new Error('이 API 키의 목록에서 앱이 검증한 무료 생성 모델을 찾지 못했습니다.');
     }
-    lastVerifiedModels.set(keyId, apiTier, chain, discovery.checkedAt);
+    const chain = listed.length ? listed : selectPaidEmergencyModels();
+    if (listed.length) lastVerifiedModels.set(keyId, apiTier, chain, discovery.checkedAt);
     return {
       chain,
       available: discovery.names.map(name => name.replace(/^models\//, '')).filter(name => name.startsWith('gemini-')).sort(),
       listFailed: false,
-      verificationStatus: 'verified',
+      verificationStatus: listed.length ? 'verified' : 'latest-unconfirmed',
       checkedAt: discovery.checkedAt,
       selectionReason: apiTier === 'free'
-        ? `이 키에서 쓸 수 있는 가장 새 무료 정식 모델을 먼저 쓰고, 한도를 넘으면 다음 모델과 검증된 Lite로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
-        : '공식 정책에서 유료 제공·정식 지원·생성 가능 여부를 확인한 뒤, 기존 Pro → Flash → Lite 우선순위와 계열별 최신 순서로 선택했습니다.',
-      autoDiscovered,
+        ? '이 키에서 쓸 수 있는 검증된 무료 모델 중 Flash-Lite를 먼저 시도합니다. 후보는 최대 3개입니다.'
+        : '유료 모드에서 검증한 Gemini 모델 중 최신 Flash를 우선하고, 실패하면 다음 후보로 넘어갑니다.',
+      autoDiscovered: [],
     };
   }
 
@@ -254,23 +242,21 @@ async function resolveModelSelection(
       .filter(model => model.stable && model.generative && (apiTier === 'free' ? model.free : model.paid))
       .map(model => model.name),
   );
-  // 무료 모드는 자동 탐색한 새 모델도 마지막 후보에 들어 있을 수 있으므로 이름 규칙으로 함께 허용한다.
-  const cached = lastVerifiedModels.get(keyId, apiTier, discovery.checkedAt);
-  const cachedChain = cached?.every(model => allowed.has(model) || (apiTier === 'free' && modelVersionOrder(model) !== null))
-    ? cached
-    : null;
-  // 목록 조회가 실패해도 생성은 멈추지 않는다. 최근 확인한 후보가 없으면 검증 목록을 그대로 시도한다.
-  const chain = cachedChain?.length ? cachedChain : selectEmergencyModels(apiTier, null);
+  const cached = lastVerifiedModels.get(keyId, apiTier, discovery.checkedAt, allowed) ?? [];
+  if (apiTier === 'free' && cached.length === 0) {
+    throw discovery.error ?? new Error('모델 목록을 확인할 수 없습니다.');
+  }
+  const chain = apiTier === 'free' ? cached : [...new Set([...cached, ...selectPaidEmergencyModels()])];
   return {
     chain,
     available: [],
     listFailed: true,
     verificationStatus: 'latest-unconfirmed',
     checkedAt: discovery.checkedAt,
-    selectionReason: cachedChain?.length
-      ? '이번 모델 목록 확인에 실패해, 24시간 안에 같은 키와 요금제로 확인한 후보만 사용합니다. 최신 여부는 확인되지 않았습니다.'
-      : '모델 목록을 확인하지 못해, 앱이 검증한 모델을 최신순으로 바로 시도합니다.',
-    autoDiscovered: chain.filter(model => !allowed.has(model)),
+    selectionReason: apiTier === 'free'
+      ? '모델 목록 조회에 실패해 같은 API 키로 최근 24시간 내 확인한 무료 후보를 사용합니다.'
+      : '모델 목록을 확인하지 못해 최근 확인한 후보와 앱이 검증한 유료 모델을 시도합니다.',
+    autoDiscovered: [],
   };
 }
 
@@ -304,7 +290,8 @@ export async function getModelDiagnostics(
 ): Promise<ModelDiagnostics> {
   const ai = new GoogleGenAI({ apiKey });
   const selection = await resolveModelSelection(ai, apiKey, apiTier, forceRefresh);
-  const blocked = [...new Set([...notFreeModels.keys(), ...permanentlyBlockedModels.keys(), ...quotaBlockedModels.keys()])].filter(isBlocked);
+  const scope = tierKey(modelKeyId(apiKey), apiTier);
+  const blocked = selection.chain.filter(model => isBlocked(`${scope}:${model}`));
   const selectedModel = selection.chain.find(model => !blocked.includes(model)) ?? '';
   return {
     apiTier,
@@ -313,7 +300,7 @@ export async function getModelDiagnostics(
     listFailed: selection.listFailed,
     blocked,
     selectedModel,
-    actualModel: lastUsedModels.get(tierKey(modelKeyId(apiKey), apiTier)),
+    actualModel: lastUsedModels.get(scope),
     verificationStatus: selection.verificationStatus,
     checkedAt: new Date(selection.checkedAt).toISOString(),
     policyUpdatedAt: MODEL_POLICY_UPDATED_AT,
@@ -447,7 +434,7 @@ function toGenerateConfig(options?: GenerateOptions): Record<string, unknown> {
 }
 
 // 검증된 모델 체인을 따라 생성을 시도한다. 목표는 "가장 새 무료 모델로, 그래도 결과물은 반드시".
-// - 분당 제한(429 + retryDelay)이면 같은 모델로 1회 재시도 (문체 일관성 유지)
+// - 짧은 분당 제한이면 같은 모델을 한 번 재시도하고, 실패하면 다음 후보로 폴백
 // - 일일 한도·무료 미제공·접근 거부면 해당 모델을 차단하고 다음 모델로 폴백
 // - 출력 한도 도달이면 같은 모델을 출력 상한 없이 한 번 더, 그래도 안 되면 다음 모델
 // - 빈 응답·비정상 종료·시간 초과·서버 오류(500 등)도 다음 모델로 폴백
@@ -465,7 +452,8 @@ async function generateWithModelChain<T>(
   excludeModels: readonly string[] = [],
 ): Promise<{ result: T; model: string; fallbacks: ModelFallbackInfo[] }> {
   const selection = await resolveModelSelection(ai, apiKey, apiTier);
-  const autoDiscovered = new Set(selection.autoDiscovered);
+  const scope = tierKey(modelKeyId(apiKey), apiTier);
+  const blockKey = (model: string) => `${scope}:${model}`;
   let lastError: unknown = null;
   const fallbacks: ModelFallbackInfo[] = [];
   // 분당 제한으로 넘어간 모델과 Google이 알려 준 대기 시간 — 마지막 재도전에 쓴다.
@@ -484,17 +472,16 @@ async function generateWithModelChain<T>(
 
   // 한 모델로 결과를 얻으면 { ok: true }, 다음 모델로 넘어가야 하면 { ok: false }.
   // 모델을 바꿔도 소용없는 오류(안전 정책 차단·오프라인 등)는 그대로 던진다.
-  const tryModel = async (model: string, allowSameModelWait: boolean): Promise<{ ok: true; result: T } | { ok: false }> => {
+  const tryModel = async (model: string, allowQuotaRetry = true): Promise<{ ok: true; result: T } | { ok: false }> => {
     let withTools = usesTools;
     let uncapped = false;
-    let waited = !allowSameModelWait;
     let networkRetried = false;
+    let quotaRetried = !allowQuotaRetry;
     for (;;) {
       try {
         return { ok: true, result: await attempt(model, withTools, uncapped) };
       } catch (error: unknown) {
         lastError = error;
-        const isAuto = autoDiscovered.has(model);
 
         // 검색 전용 호출에서는 검색 미지원이 모델 자체의 결함이 아니다. 전역 차단 없이 다음 후보로.
         if (usesTools && requireTools && isSearchGroundingUnavailableError(error)) {
@@ -504,7 +491,7 @@ async function generateWithModelChain<T>(
 
         // 무료 등급에 없는 모델: 기다려도 풀리지 않으므로 하루 동안 빼고 바로 다음 후보로 간다.
         if (apiTier === 'free' && isZeroQuotaError(error)) {
-          blockNotFree(model);
+          blockNotFree(blockKey(model));
           console.warn(`[${model}] 무료 등급 미제공(limit: 0) → 하루 동안 제외`);
           return { ok: false };
         }
@@ -512,14 +499,13 @@ async function generateWithModelChain<T>(
         if (isQuotaError(error)) {
           const retryMs = getRetryDelayMs(error);
           const daily = isDailyQuotaError(error);
-          // 자동 탐색한 새 모델은 무료 제공 여부가 확인되지 않았으므로 기다리지 않고 검증된 모델로 넘어간다.
-          if (!waited && !isAuto && !daily && retryMs !== null && retryMs <= SAME_MODEL_RETRY_MAX_WAIT_MS) {
-            waited = true;
+          if (!quotaRetried && !daily && retryMs !== null && retryMs <= SAME_MODEL_RETRY_MAX_WAIT_MS) {
+            quotaRetried = true;
             await sleep(retryMs + 500);
             continue;
           }
-          quotaBlockedModels.set(model, Date.now() + (daily || isAuto ? DAILY_QUOTA_COOLDOWN_MS : QUOTA_COOLDOWN_MS));
-          if (!daily && !isAuto) minuteLimited.push({ model, retryMs });
+          quotaBlockedModels.set(blockKey(model), Date.now() + (daily ? DAILY_QUOTA_COOLDOWN_MS : QUOTA_COOLDOWN_MS));
+          if (!daily && apiTier === 'paid') minuteLimited.push({ model, retryMs });
           recordFallback(model, 'quota');
           console.warn(`[${model}] 쿼터 초과(${daily ? '일일 한도' : '분당 제한'}) → 다음 모델로 폴백`);
           return { ok: false };
@@ -543,8 +529,7 @@ async function generateWithModelChain<T>(
             console.warn(`[${model}] 검색 도구 요청이 거부됨 → 도구 없이 같은 모델로 재시도`);
             continue;
           }
-          if (isAuto) blockNotFree(model);
-          else permanentlyBlockedModels.set(model, Date.now() + PERMANENT_BLOCK_MS);
+          permanentlyBlockedModels.set(blockKey(model), Date.now() + PERMANENT_BLOCK_MS);
           console.warn(`[${model}] 접근 불가 → 임시 차단, 다음 모델로 폴백`);
           return { ok: false };
         }
@@ -563,7 +548,8 @@ async function generateWithModelChain<T>(
         }
 
         // 순간적인 네트워크 끊김은 같은 모델로 한 번 더 시도한다.
-        if (!networkRetried && isTransientNetworkError(error)) {
+        if (isTransientNetworkError(error)) {
+          if (networkRetried) return { ok: false };
           networkRetried = true;
           await sleep(NETWORK_RETRY_WAIT_MS);
           continue;
@@ -575,7 +561,7 @@ async function generateWithModelChain<T>(
   };
 
   const succeed = (result: T, model: string): { result: T; model: string; fallbacks: ModelFallbackInfo[] } => {
-    lastUsedModels.set(tierKey(modelKeyId(apiKey), apiTier), model);
+    lastUsedModels.set(scope, model);
     return { result, model, fallbacks: [...fallbacks] };
   };
 
@@ -585,12 +571,11 @@ async function generateWithModelChain<T>(
   const chain = selection.chain.some(model => !excluded.has(model))
     ? selection.chain.filter(model => !excluded.has(model))
     : selection.chain;
-  let models = chain.filter(model => !isBlocked(model));
-  if (models.length === 0) models = chain.filter(model => !autoDiscovered.has(model) && !isNotFree(model));
-  if (models.length === 0) models = [...chain];
+  let models = chain.filter(model => !isBlocked(blockKey(model)));
+  if (models.length === 0 && apiTier === 'paid') models = [...chain];
 
   for (const model of models) {
-    const outcome = await tryModel(model, true);
+    const outcome = await tryModel(model);
     if (outcome.ok) return succeed(outcome.result, model);
   }
 
@@ -603,7 +588,7 @@ async function generateWithModelChain<T>(
     console.warn(`모든 후보가 분당 제한 → ${Math.round(waitMs / 1000)}초 기다린 뒤 다시 시도`);
     await sleep(waitMs);
     for (const { model } of minuteLimited) {
-      quotaBlockedModels.delete(model);
+      quotaBlockedModels.delete(blockKey(model));
       const outcome = await tryModel(model, false);
       if (outcome.ok) return succeed(outcome.result, model);
     }
@@ -722,7 +707,8 @@ export async function generateContentMultipartStream(
         }
       }
     } catch (error) {
-      await iterator.return?.(undefined).catch(() => undefined);
+      // 진행 중인 next()가 끝나지 않으면 return()도 대기할 수 있다.
+      void iterator.return?.(undefined).catch(() => undefined);
       throw error;
     }
     validateGeneratedResponse(lastResponse ?? ({} as GenerateContentResponse), full);
@@ -817,9 +803,8 @@ export async function testApiKey(apiKey: string, apiTier: ApiTier = 'free'): Pro
     for (const model of selection.chain) {
       const result = await tryModel(model);
       results.push(result);
-      // 자동 탐색한 새 모델의 접근 거부는 키 문제가 아니라 무료 미제공일 수 있으므로 다음 후보를 마저 확인한다.
-      const autoDenied = result.kind === 'permission' && selection.autoDiscovered.includes(model);
-      if (result.ok || result.kind === 'invalid_key' || result.kind === 'network' || (result.kind === 'permission' && !autoDenied)) break;
+      // 접근 권한이 모델마다 다를 수 있으므로 다른 후보로 키를 확인한다.
+      if (result.ok || result.kind === 'invalid_key' || result.kind === 'network') break;
     }
   } catch (error: unknown) {
     results = [classifyError(error, '모델 목록 조회')];
@@ -907,10 +892,14 @@ export async function testApiKey(apiKey: string, apiTier: ApiTier = 'free'): Pro
   };
 }
 
-// 이미지 생성 모델 (2종류만 시도, 캐싱 로직 불필요)
+// 이미지 생성은 Flash Image부터 시도한다.
 const IMAGE_MODELS_TO_TRY = [
-  'gemini-2.0-flash-preview-image-generation',
-  'gemini-2.0-flash-exp-image-generation',
+  'gemini-3.1-flash-image',
+  'gemini-nano-banana-3',
+  'gemini-nano-banana-2.1',
+  'gemini-3.1-flash-lite-image',
+  'gemini-2.5-flash-image',
+  'gemini-3-pro-image',
 ];
 
 export async function generateSlideImage(apiKey: string, imagePrompt: string): Promise<string | null> {
@@ -925,7 +914,7 @@ export async function generateSlideImage(apiKey: string, imagePrompt: string): P
           contents: imagePrompt,
           config: { responseModalities: ['IMAGE', 'TEXT'] },
         }),
-        20000,
+        45_000,
       );
       const parts = response.candidates?.[0]?.content?.parts ?? [];
       for (const part of parts) {
@@ -936,7 +925,6 @@ export async function generateSlideImage(apiKey: string, imagePrompt: string): P
     } catch (error: unknown) {
       const msg = (error as any)?.message ?? '';
       console.error(`[slideImage] ${model} failed:`, msg);
-      if (isQuotaError(error)) await new Promise(r => setTimeout(r, 2000));
     }
   }
 
