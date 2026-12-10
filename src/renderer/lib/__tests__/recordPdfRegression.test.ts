@@ -9,8 +9,7 @@ import { readRecordFile } from '../recordFileReader';
 import { buildAiPayload } from '../recordAiPayload';
 import { rangesInSource, wholeEntryRanges } from '../recordSource';
 
-vi.mock('pdfjs-dist', () => import('pdfjs-dist/legacy/build/pdf.mjs'));
-vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({
+vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({
   default: pathToFileURL(createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href,
 }));
 
