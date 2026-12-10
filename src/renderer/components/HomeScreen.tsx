@@ -12,7 +12,7 @@ interface UpdateInfo {
   releaseUrl: string;
 }
 
-type QuickStartKey = 'chat' | 'record' | 'recordCheck' | 'lesson' | 'docAnalyze' | 'docRefresh' | 'docReview' | 'schoolDoc';
+export type QuickStartKey = 'chat' | 'record' | 'recordCheck' | 'recordRegisterCheck' | 'lesson' | 'docAnalyze' | 'docRefresh' | 'docReview' | 'schoolDoc';
 
 interface Props {
   onNavigate: (target: 'settings' | 'student' | 'admin' | 'guide') => void;
@@ -24,6 +24,7 @@ const QUICK_TILES: { key: QuickStartKey; label: string; icon: React.ComponentTyp
   { key: 'chat', label: '채팅방', icon: MessageCircle },
   { key: 'record', label: '생기부', icon: GraduationCap },
   { key: 'recordCheck', label: '생기부점검', icon: FileSearch },
+  { key: 'recordRegisterCheck', label: '종합일람표 점검', icon: ClipboardList },
   { key: 'lesson', label: '수업자료', icon: Presentation },
   { key: 'docAnalyze', label: '공문요약', icon: ClipboardList },
   { key: 'docRefresh', label: '공문현행화', icon: CalendarSync },
@@ -298,7 +299,7 @@ const HomeScreen: React.FC<Props> = ({ onNavigate, onQuickStart }) => {
           {/* 빠른 시작 */}
           <div>
             <p className="text-xs font-bold text-[#A8A29E] dark:text-[#6B5E57] mb-1.5 px-0.5">빠른 시작</p>
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-9 gap-2">
               {QUICK_TILES.map(t => (
                 <button
                   key={t.key}

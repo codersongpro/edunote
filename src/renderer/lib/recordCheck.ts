@@ -6,8 +6,9 @@ import { SchoolLevel } from '../types';
 import { findGuidelineViolations } from './guidelineCompliance';
 import { ALLOWED_ENGLISH, AREA_KIND_LABELS, BANNED_LANGUAGE_TESTS, officialByteLimit } from './recordGuidelines';
 import type { RecordAreaKind } from './recordGuidelines';
-import { givenNameInRecord, UNKNOWN_STUDENT } from './recordParse';
+import { givenNameInRecord, recordStudentKey, UNKNOWN_STUDENT } from './recordParse';
 import type { RecordEntry } from './recordParse';
+import { isPdfWrapOnlyCorrection } from './recordSource';
 import { getByteLength } from './textLength';
 
 export type IssueSeverity = 'error' | 'warning' | 'info';
@@ -195,6 +196,7 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
   const text = entry.text;
   const kind = entry.kind;
 
+  if (entry.structured === 'registerSchoolDays') return out;
   if (entry.structured) return checkStructuredEntry(entry);
   if (kind === 'attendance' && /^[-−–—\d\s]+$/.test(text)) return [];
   if (!text.trim()) {
@@ -221,6 +223,23 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
     if (out.some(i => i.category === '기재 금지' && (i.end ?? 0) > m.index && (i.start ?? 0) < m.index + m[0].length)) return;
     out.push(issue(entry, 'warning', '기재 금지', '사교육 또는 선행학습 성과를 기록한 표현인지 확인해 주세요.', { start: m.index, end: m.index + m[0].length }));
   });
+  if (entry.register) {
+    eachMatch(text, /다니고\s*있는\s*태권도\s*장/g, m => {
+      out.push(issue(entry, 'warning', '기재 금지', '사교육 기관에서 배운 내용을 기록한 표현인지 확인해 주세요.', { start: m.index, end: m.index + m[0].length }));
+    });
+    const namedReferences = [
+      ['기업명', /(?:네이버|카카오|삼성전자)\s*본사\s*(?:견학|방문)/g],
+      ['방송 프로그램명', /도전\s*골\s*든\s*벨/g],
+      ['교재명', /EBS\s*수능특강/g],
+    ] as const;
+    for (const [label, pattern] of namedReferences) {
+      eachMatch(text, pattern, m => out.push(issue(entry, 'warning', '표현 적절성',
+        `${label}이 포함된 표현입니다. 기재 기준과 맥락을 확인해 주세요.`, { start: m.index, end: m.index + m[0].length })));
+    }
+    eachMatch(text, /→|(?<=[가-힣])~(?=\s|$)/g, m => {
+      out.push(issue(entry, 'info', '영문·특수문자', `특수기호 ${m[0]}의 사용이 적절한지 확인해 주세요.`, { start: m.index, end: m.index + m[0].length }));
+    });
+  }
   if (!/봉사활동\s*(?:실적|시간|장소|주관기관)/.test(entry.area)) {
     eachMatch(text, /(?:[가-힣]{2,12}\s*(?:연구소|협회|재단)|(?:강사\s*[:：]\s*|[가-힣]{2,4}\s*강사(?:의|가)))[^.\n]{0,12}/g, m => {
       if (/교육부|교육청|교육지원청|국립특수교육원|국립국제교육원|국사편찬위원회/.test(m[0])) return;
@@ -304,7 +323,10 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
   });
   eachMatch(text, BULLET_RE, m => {
     const lead = m[0].length - m[0].trimStart().length;
-    out.push(issue(entry, 'info', '영문·특수문자', `글머리 기호·특수문자는 쓰지 않는 것이 좋습니다: ${m[0].trim()}`, { start: m.index + lead, end: m.index + m[0].length }));
+    const ending = entry.register && /[♡♥]$/.test(m[0]) && m.index + m[0].length === text.length;
+    const message = ending ? `문장 끝의 특수기호(${m[0]})와 마침표 누락을 확인해 주세요.`
+      : `글머리 기호·특수문자는 쓰지 않는 것이 좋습니다: ${m[0].trim()}`;
+    out.push(issue(entry, 'info', '영문·특수문자', message, { start: m.index + lead, end: m.index + m[0].length }));
   });
 
   // 임원 표기, 날짜 표기
@@ -376,7 +398,7 @@ function checkNames(entries: RecordEntry[], rosterNames: string[]): RecordIssue[
   const names = new Set([...entries.map(e => e.student), ...rosterNames].filter(n => n !== UNKNOWN_STUDENT && /^[가-힣]{3,4}$/.test(n)));
   for (const entry of entries) {
     if (entry.structured) continue;
-    const givenName = entry.kind === 'opinion' ? givenNameInRecord(entry.student) : null;
+    const givenName = entry.kind === 'opinion' || entry.register ? givenNameInRecord(entry.student) : null;
     if (givenName) eachMatch(entry.text, givenName, m => {
       out.push(issue(entry, 'info', '학생 이름', '학생 본인의 이름이 들어 있습니다. 관찰 내용만 적어도 뜻이 통하는지 확인해 주세요.', { start: m.index, end: m.index + m[0].length }));
     });
@@ -409,15 +431,16 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
     matches.set(self.id, list);
   };
   for (const group of groups.values()) {
+    const studentKeys = group.map(recordStudentKey);
     const compact = group.map(e => e.text.replace(/\s/g, ''));
     const sets = group.map(e => bigrams(e.text));
-    const tooMany = group.length > 400; // 너무 많으면 완전히 같은 글만 찾는다
+    const exactOnly = group.length > 400;
     for (let i = 0; i < group.length; i++) {
       for (let j = i + 1; j < group.length; j++) {
-        if (group[i].student === group[j].student) continue;
+        if (studentKeys[i] === studentKeys[j]) continue;
         const same = compact[i] === compact[j];
         let score = same ? 1 : 0;
-        if (!same && !tooMany) {
+        if (!same && !exactOnly) {
           const [small, big] = sets[i].size <= sets[j].size ? [sets[i], sets[j]] : [sets[j], sets[i]];
           // 크기 차이만으로 0.85를 넘을 수 없으면 건너뛴다.
           if ((2 * small.size) / (small.size + big.size) < 0.85) continue;
@@ -457,7 +480,7 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
     }
   }
   for (const [s, list] of bySentence) {
-    const students = new Set(list.map(e => e.student));
+    const students = new Set(list.map(recordStudentKey));
     if (students.size < 3) continue;
     for (const e of list) {
       const start = e.text.indexOf(s);
@@ -468,10 +491,14 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
 }
 
 // 표가 아닌 글에서는 빈 칸을 알 수 없으므로, 다른 학생 대부분에게 있는 영역이 없는 학생을 찾는다.
-function checkMissingAreas(entries: RecordEntry[]): RecordIssue[] {
+function checkMissingAreas(entries: RecordEntry[], registerLevel?: SchoolLevel): RecordIssue[] {
   const out: RecordIssue[] = [];
   const byStudent = new Map<string, RecordEntry[]>();
-  for (const e of entries) if (e.student !== UNKNOWN_STUDENT) byStudent.set(e.student, [...(byStudent.get(e.student) ?? []), e]);
+  for (const e of entries) {
+    if (e.student === UNKNOWN_STUDENT) continue;
+    const key = recordStudentKey(e);
+    byStudent.set(key, [...(byStudent.get(key) ?? []), e]);
+  }
   if (byStudent.size < 3) return out;
   const areaCount = new Map<string, { label: string; kind: RecordAreaKind; count: number }>();
   for (const list of byStudent.values()) {
@@ -481,15 +508,48 @@ function checkMissingAreas(entries: RecordEntry[]): RecordIssue[] {
       areaCount.set(key, { label: sample.area, kind: sample.kind, count: (prev?.count ?? 0) + 1 });
     }
   }
-  const common = [...areaCount.entries()].filter(([, v]) => v.count >= byStudent.size * 0.6 && v.count < byStudent.size);
+  const common = [...areaCount.entries()].filter(([, v]) => {
+    const minimum = !registerLevel ? byStudent.size * 0.6
+      : registerLevel === SchoolLevel.HIGH && v.kind === 'subject' ? byStudent.size - 1 : byStudent.size * 0.8;
+    return v.count >= minimum && v.count < byStudent.size;
+  });
   for (const list of byStudent.values()) {
     const keys = new Set(list.map(e => normalizeArea(e.area)));
     for (const [key, v] of common) {
       if (keys.has(key)) continue;
-      out.push(issue(list[0], v.kind === 'opinion' ? 'error' : 'warning', '누락', `다른 학생 대부분에게 있는 '${v.label}' 영역이 이 학생에게는 없습니다.`));
+      const message = `다른 학생 대부분에게 있는 '${v.label}' 영역이 이 학생에게는 없습니다.`;
+      const reference = registerLevel ? list.find(entry => entry.kind === v.kind || !entry.structured) ?? list[0] : list[0];
+      out.push(issue(reference, v.kind === 'opinion' && !registerLevel ? 'error' : 'warning', '누락',
+        registerLevel ? `${message} 이수 여부와 출력 범위를 확인해 주세요.` : message));
     }
   }
   return out;
+}
+
+function checkRegisterEntries(entries: RecordEntry[], level: SchoolLevel): RecordIssue[] {
+  const out: RecordIssue[] = [];
+  const days = entries.filter(e => e.structured === 'registerSchoolDays');
+  const counts = new Map<string, number>();
+  for (const e of days) {
+    if (/^\d+$/.test(e.text)) counts.set(e.text, (counts.get(e.text) ?? 0) + 1);
+  }
+  const common = [...counts].find(([, count]) => count >= 3 && count >= days.length * 0.8)?.[0];
+  for (const e of days) {
+    if (!e.text) {
+      out.push(issue(e, 'warning', '누락', '수업일수가 비어 있습니다. 출결 원자료를 확인해 주세요.'));
+    } else if (common && /^\d+$/.test(e.text) && e.text !== common) {
+      out.push(issue(e, 'warning', '학적·출결', `수업일수(${e.text}일)가 다른 학생 대부분(${common}일)과 다릅니다. 재학 기간과 출결 원자료를 확인해 주세요.`));
+    }
+  }
+  const clubs = entries.filter(e => e.kind === 'club' && /^\([^()]{1,35}\)/.test(e.text));
+  const hasTime = (entry: RecordEntry) => /^\([^()]+\)\s*\(\s*\d+\s*시간\s*\)/.test(entry.text);
+  const withTime = clubs.filter(hasTime).length;
+  if (withTime >= 3 && withTime >= clubs.length * 0.8) {
+    for (const entry of clubs.filter(e => !hasTime(e))) {
+      out.push(issue(entry, 'warning', '누락', '다른 학생의 동아리 기록에 있는 활동 시간이 빠져 있습니다. 활동 시간 표기 대상인지 확인해 주세요.'));
+    }
+  }
+  return [...checkMissingAreas(entries, level), ...out];
 }
 
 function checkStructuredHistory(entries: RecordEntry[]): RecordIssue[] {
@@ -576,12 +636,16 @@ const SEVERITY_ORDER: Record<IssueSeverity, number> = { error: 0, warning: 1, in
 
 export function checkRecords(entries: RecordEntry[], options: RecordCheckOptions): RecordIssue[] {
   const issues = [
-    ...entries.flatMap(e => checkEntry(e, options.level)),
+    ...entries.flatMap(e => checkEntry(e, options.level).filter(i => (
+      i.replacement === undefined || i.start === undefined || i.end === undefined
+      || !isPdfWrapOnlyCorrection(e, i.start, e.text.slice(i.start, i.end), i.replacement)
+    ))),
     ...checkStructuredHistory(entries),
     ...checkNames(entries, options.rosterNames ?? []),
-    ...checkDuplicates(entries),
+    ...checkDuplicates(entries.filter(e => !e.register)),
     ...(options.level === SchoolLevel.ELEMENTARY ? checkEarlierElementaryGrades(entries) : []),
     ...(entries.some(e => !e.fromTable) ? checkMissingAreas(entries) : []),
+    ...checkRegisterEntries(entries.filter(e => e.register), options.level),
   ];
   const order = new Map(entries.map((e, i) => [e.id, i]));
   return issues.sort((a, b) => (order.get(a.entryId)! - order.get(b.entryId)!) || SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || (a.start ?? 0) - (b.start ?? 0));
@@ -595,17 +659,30 @@ export function summarizeIssues(issues: RecordIssue[]): Record<IssueSeverity, nu
 
 /** 고침 제안이 있는 문제를 한꺼번에 적용한다(뒤에서부터 바꿔 위치가 어긋나지 않게 함). */
 export function applyIssueFixes(text: string, fixes: RecordIssue[]): string {
+  return applyRecordEntryFixes({ text }, fixes).text;
+}
+
+export function applyRecordEntryFixes(
+  entry: Pick<RecordEntry, 'text' | 'pdfWrapOffsets'>,
+  fixes: RecordIssue[],
+): Pick<RecordEntry, 'text' | 'pdfWrapOffsets'> {
   const usable = fixes
     .filter(f => f.replacement !== undefined && f.start !== undefined && f.end !== undefined)
     .sort((a, b) => b.start! - a.start!);
-  let out = text;
+  let { text, pdfWrapOffsets } = entry;
   let lastStart = Infinity;
   for (const f of usable) {
     if (f.end! > lastStart) continue; // 겹치는 고침은 건너뜀
-    out = out.slice(0, f.start) + f.replacement + out.slice(f.end);
+    const start = f.start!;
+    const end = f.end!;
+    const replacement = f.replacement!;
+    const shift = replacement.length - (end - start);
+    text = text.slice(0, start) + replacement + text.slice(end);
+    pdfWrapOffsets = pdfWrapOffsets?.filter(offset => offset < start || offset >= end)
+      .map(offset => (offset >= end ? offset + shift : offset));
     lastStart = f.start!;
   }
-  return out;
+  return { text, pdfWrapOffsets };
 }
 
 export const AREA_LABEL = (kind: RecordAreaKind) => AREA_KIND_LABELS[kind];

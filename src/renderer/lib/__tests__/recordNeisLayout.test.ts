@@ -1,9 +1,9 @@
 // 나이스 학교생활기록부Ⅱ PDF를 글로 뽑은 모양(여러 쪽·여러 학생·쪽마다 꼬리말)으로 파서를 확인한다.
 import { describe, expect, it } from 'vitest';
 import { parseRecordText, splitSourceLines } from '../recordParse';
-import { rangesInSource } from '../recordSource';
-import { checkRecords } from '../recordCheck';
-import { buildAiPayload } from '../recordAiPayload';
+import { rangesInSource, wholeEntryRanges } from '../recordSource';
+import { applyRecordEntryFixes, checkRecords } from '../recordCheck';
+import { buildAiPayload, findRecordAiSuggestionStart } from '../recordAiPayload';
 import { SchoolLevel } from '../../types';
 
 const student = (name: string, no: string, teacher1: string, teacher2: string, opinion: string[]) => [
@@ -185,5 +185,81 @@ describe('쪽을 넘어가며 이어지는 문장', () => {
     const parsed = parseRecordText(['1 김로아', '행동특성 및 종합의견', '친구를 잘 도우며 이를 바탕으로'].join('\n'));
     const issues = checkRecords(parsed.entries, { level: SchoolLevel.ELEMENTARY });
     expect(issues.some(i => /중간에 끊긴/.test(i.message))).toBe(true);
+  });
+});
+
+describe('교과 표 마지막 행의 안전한 생활', () => {
+  const header = '학년 과 목 교과학습발달상황';
+  const parse = (safetyRow?: string) => {
+    const rows: Array<[number, number, string]> = [
+      [0, 180, '1 김로아'],
+      [0, 170, '5. 교과학습발달상황'],
+      [0, 150, header],
+      [0, 130, '바른 생활 학교 규칙을'],
+      [0, 124, '1'],
+      [0, 118, '친구들에게 소개함.'],
+      [0, 97, '즐거운 생활 노랫말을 바꾸어 부름.'],
+      ...(safetyRow === undefined ? [] : [[0, 76, safetyRow] as [number, number, string]]),
+      [1, 780, header],
+      [1, 759, '받침이 있는 글자를 읽고'],
+      [1, 752, '국어'],
+      [1, 745, '글의 중심을 파악함.'],
+    ];
+    const lines = rows.map(([page, baseline, text]) => ({ page, baseline, text }));
+    const { entries } = parseRecordText(lines.map(l => l.text).join('\n'), [], lines);
+    return { lines, entries };
+  };
+
+  it.each(['안전한 생활', '안전한생활'])('%s 공란을 1학년 원문 위치에서 표시한다', area => {
+    const { entries, lines } = parse(area);
+    const safety = entries.find(e => e.area === `${area} (1학년)`)!;
+    expect(safety).toMatchObject({ grade: 1, kind: 'subject', text: '', fromTable: true });
+    expect(wholeEntryRanges(safety, lines).map(range => lines[range.line])).toEqual([lines[7]]);
+    expect(lines[7]).toMatchObject({ text: area, page: 0 });
+    expect(entries.find(e => e.area.startsWith('즐거운 생활'))?.text).toBe('노랫말을 바꾸어 부름.');
+    expect(entries.find(e => e.area === '국어')?.text).toBe('받침이 있는 글자를 읽고 글의 중심을 파악함.');
+    expect(checkRecords(entries, { level: SchoolLevel.ELEMENTARY }).filter(i => i.category === '누락'))
+      .toEqual([expect.objectContaining({ entryId: safety.id })]);
+  });
+
+  it.each([undefined, '안전한 생활 횡단보도 이용 규칙을 지킴.'])('행이 생략되었거나 내용이 있으면 누락을 표시하지 않는다 (%s)', safetyRow => {
+    const { entries } = parse(safetyRow);
+    expect(checkRecords(entries, { level: SchoolLevel.ELEMENTARY }).filter(i => i.category === '누락')).toEqual([]);
+  });
+});
+
+describe('PDF 쪽 경계와 본문의 줄바꿈', () => {
+  it('앞 과목의 문장이 끊겼어도 다음 쪽의 새 과목 본문을 옮기지 않는다', () => {
+    const lines = [
+      { page: 0, text: '1 김로아' },
+      { page: 0, text: '5. 교과학습발달상황' },
+      { page: 0, text: '1 즐거운 생활 놀이에 참여하며' },
+      { page: 1, text: '학년 과 목 교과학습발달상황' },
+      { page: 1, text: '국어 글을 읽고 줄거리를 파악함.' },
+    ];
+    const { entries } = parseRecordText(lines.map(l => l.text).join('\n'), [], lines);
+    expect(entries.map(entry => entry.text)).toEqual(['놀이에 참여하며', '글을 읽고 줄거리를 파악함.']);
+  });
+
+  it('AI와 규칙에서 줄을 잇기 위해 생긴 공백만 제외한다', () => {
+    const lines = [
+      { page: 0, text: '1 김로아' },
+      { page: 0, text: '5. 교과학습발달상황' },
+      { page: 0, text: '2 국어 설명햇음. 회의에' },
+      { page: 0, text: '서 친구의 말을 경청' },
+      { page: 0, text: '함. 친구의 발표를 경청 함.' },
+    ];
+    const { entries } = parseRecordText(lines.map(l => l.text).join('\n'), [], lines);
+    const record = entries[0];
+    expect(findRecordAiSuggestionStart(record, '회의에 서', '회의에서')).toBeNull();
+    expect(findRecordAiSuggestionStart(record, '경청 함', '경청함')).toBe(record.text.lastIndexOf('경청 함'));
+    expect(findRecordAiSuggestionStart(record, '회의에 서 친구의', '회의에서 친구 의')).toBe(record.text.indexOf('회의에'));
+    const issues = checkRecords(entries, { level: SchoolLevel.ELEMENTARY });
+    expect(issues.filter(i => i.replacement === '경청함').map(i => i.start)).toEqual([record.text.lastIndexOf('경청 함')]);
+    const edits = [{ ...issues.find(i => i.replacement === '했음')!, start: 0, end: 5, replacement: '설명함' }];
+    const edited = { ...record, ...applyRecordEntryFixes(record, edits) };
+    expect(findRecordAiSuggestionStart(edited, '회의에 서', '회의에서')).toBeNull();
+    const plain = parseRecordText(lines.map(l => l.text).join('\n')).entries[0];
+    expect(findRecordAiSuggestionStart(plain, '회의에 서', '회의에서')).toBe(plain.text.indexOf('회의에'));
   });
 });

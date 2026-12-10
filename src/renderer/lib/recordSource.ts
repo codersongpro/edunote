@@ -22,6 +22,8 @@ export interface SourceLine {
   posOf?: number[];
   /** 표 칸처럼 줄 위에 붙일 제목(학생·영역) */
   label?: string;
+  /** 텍스트가 없는 PDF 표 칸의 위치 */
+  pdfBox?: PdfMarkBox;
 }
 
 /** 쪽 크기 대비 비율(0~1)로 나타낸 글자 조각 상자 */
@@ -74,8 +76,35 @@ export interface RecordSource {
 export interface EntrySourceRef {
   sourceId?: string;
   segments?: SourceSegment[];
+  /** PDF 줄을 이을 때 들어간 공백의 본문 위치 */
+  pdfWrapOffsets?: number[];
   /** 영역 제목이 있던 줄(내용이 없을 때 표시용) */
   headingLine?: number;
+}
+
+function whitespaceRuns(text: string): Map<number, { start: number; value: string }> {
+  const runs = new Map<number, { start: number; value: string }>();
+  let removed = 0;
+  for (const match of text.matchAll(/\s+/g)) {
+    runs.set(match.index - removed, { start: match.index, value: match[0] });
+    removed += match[0].length;
+  }
+  return runs;
+}
+
+/** PDF에서 만들어 낸 줄 사이 공백만 바꾸는 제안은 원문의 띄어쓰기를 판정할 근거가 없다. */
+export function isPdfWrapOnlyCorrection(ref: EntrySourceRef, start: number, before: string, after: string): boolean {
+  if (!ref.pdfWrapOffsets?.length || before === after || before.replace(/\s/g, '') !== after.replace(/\s/g, '')) return false;
+  const original = whitespaceRuns(before);
+  const replacement = whitespaceRuns(after);
+  for (const offset of replacement.keys()) {
+    if (!original.has(offset)) return false;
+  }
+  for (const [offset, run] of original) {
+    if (replacement.get(offset)?.value === run.value) continue;
+    if (run.value.length !== 1 || !ref.pdfWrapOffsets.includes(start + run.start)) return false;
+  }
+  return true;
 }
 
 export interface LineRange {
@@ -119,6 +148,10 @@ export function pdfBoxesForRanges(source: RecordSource, ranges: LineRange[]): Pd
   const boxes: PdfMarkBox[] = [];
   for (const r of ranges) {
     const line = source.lines[r.line];
+    if (line?.pdfBox) {
+      boxes.push(line.pdfBox);
+      continue;
+    }
     if (!line || line.page === undefined || !line.itemOf || !line.posOf) continue;
     const items = pages[line.page]?.items ?? [];
     let k = r.from;
