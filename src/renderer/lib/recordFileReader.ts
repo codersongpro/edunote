@@ -24,8 +24,8 @@ function ext(name: string): string {
 // 오류 위치를 원문 쪽 위에 그리려고 글자 조각의 상자(쪽 크기 대비 비율)와 PDF 바이트 사본을 함께 돌려준다.
 /** 앱에 들어 있는 pdf.js를 불러온다(외부에서 받지 않음). */
 export async function loadPdfjs() {
-  const pdfjs = await import('pdfjs-dist');
-  const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const workerUrl = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   return pdfjs;
 }
