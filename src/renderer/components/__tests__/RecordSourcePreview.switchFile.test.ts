@@ -36,8 +36,8 @@ const pdfSource = (id: string, marker: number, fileName: string): RecordSource =
 });
 
 const entry = (id: string, sourceId: string, student: string): RecordEntry => ({
-  id, student, number: '', area: '행동특성 및 종합의견', kind: 'behavior', text: '', fromTable: false, sourceId, segments: [], headingLine: 0,
-} as RecordEntry);
+  id, student, number: '', area: '행동특성 및 종합의견', kind: 'opinion', text: '', fromTable: false, sourceId, segments: [], headingLine: 0,
+});
 
 const flush = async () => {
   for (let k = 0; k < 6; k++) await act(async () => { await Promise.resolve(); });
