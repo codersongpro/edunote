@@ -7,7 +7,7 @@ export const CONFIG_DEFAULTS = {
   teacherName: '',
   schoolName: '',
   institution: '',
-  schoolLevel: '고등학교',
+  schoolLevel: '초등학교',
   gradeClass: '',
   studentNames: '',
   studentMaleNames: '',

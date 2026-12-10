@@ -217,7 +217,7 @@ const UsageGuideScreen: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">반편성</p>
-              <p className="text-xs leading-relaxed">학년말 명단(xlsx·csv)을 올리면 편성안 3개(균형형·학업 균형형·새 친구 구성형)를 만들어 비교합니다. 반별 인원, 분리 요청, 같은 반 희망, 쌍생아, 고정반·제외반을 지키고 성비·전학년 반·생활지도·학업 수준을 고르게 맞춥니다.</p>
+              <p className="text-xs leading-relaxed">파일이 없어도 「예시로 체험하기」에서 초등학교 가상 명단을 사용할 수 있습니다. 학년말 명단(xlsx·csv)을 올리면 편성안 3개(균형형·학업 균형형·새 친구 구성형)를 만들어 비교합니다. 반별 인원, 분리 요청, 같은 반 희망, 쌍생아, 고정반·제외반을 지키고 성비·전학년 반·생활지도·학업 수준을 고르게 맞춥니다.</p>
               <p className="text-xs leading-relaxed mt-1">학생을 끌어다 옮기거나 자물쇠로 고정한 뒤 나머지만 다시 다듬을 수 있고 엑셀로 저장한 파일을 다시 올리면 배정반을 그대로 불러옵니다. AI를 쓰지 않으며 학생 정보는 기기 밖으로 나가지 않습니다. 끝나면 「모두 지우기」로 지워 주세요.</p>
             </div>
           </div>
@@ -248,7 +248,7 @@ const UsageGuideScreen: React.FC = () => {
         </Section>
 
         <Section title="학생기록AI" icon={<Bot className="w-4 h-4 text-indigo-500" />}>
-          <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">생활기록부와 학생 기록을 돕는 메뉴입니다. 처음 사용할 때 학교급을 선택하며, 홈 바로 아래의 학교급 변경 버튼에서 언제든 바꿀 수 있습니다.</p>
+          <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">생활기록부와 학생 기록을 돕는 메뉴입니다. 기본 학교급은 초등학교입니다. 저장한 학급이 없으면 처음 학생기록AI 기능을 열 때 학교급과 담당 학년·반을 설정할 수 있습니다. 이후 화면 상단의 「학교급·학급 변경」에서 수정할 수 있습니다.</p>
           <div className="space-y-3">
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">학생기록AI 챗봇</p>
@@ -266,7 +266,7 @@ const UsageGuideScreen: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">생기부 오류 점검</p>
-              <p className="text-xs leading-relaxed">학교생활기록부 PDF(권장)나 나이스 종합일람표(엑셀)를 올리면 빈 영역, 오타·띄어쓰기, 기재요령에 어긋나는 표현, 글자 수 초과, 학생 간 같은 내용을 찾습니다. 파일은 이 기기에서만 읽고 저장하지 않습니다. AI 정밀 점검은 선택 기능이며, 이름을 가린 내용을 확인한 뒤에만 보냅니다.</p>
+              <p className="text-xs leading-relaxed">학교생활기록부 PDF(권장)나 나이스 종합일람표(엑셀)를 한 번에 하나씩 올려 점검합니다. 빈 영역, 오타·띄어쓰기, 기재요령에 어긋나는 표현, 글자 수 초과, 학생 간 같은 내용을 찾고, 「한 장 요약 출력」으로 우선 확인할 오류를 A4 한 장에 담을 수 있습니다. 파일은 이 기기에서만 읽고 저장하지 않습니다. AI 정밀 점검은 선택 기능이며, 이름을 가린 내용을 확인한 뒤에만 보냅니다.</p>
               <ul className="text-xs mt-1 space-y-1 ml-3">
                 <li>• <strong>원문에서 오류 보기</strong> — 올린 원문(PDF는 쪽 모양 그대로) 위에 오류를 붉게 표시합니다. 표시를 누르면 오류 내용과 고침 제안이 나옵니다.</li>
                 <li>• <strong>로컬 점검의 한계</strong> — 규칙과 사전으로 찾기 때문에 사전에 없는 오타, 문맥상 틀린 낱말, 어색한 문장 구조, 영역에 맞지 않는 내용은 놓칠 수 있고 맞는 표현을 오류로 표시할 때도 있습니다. 스캔한 PDF는 읽지 못합니다.</li>

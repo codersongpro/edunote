@@ -34,7 +34,7 @@ beforeEach(() => {
 
 describe('웹판 설정', () => {
   it('저장 전에는 데스크톱과 같은 기본값을 돌려준다', async () => {
-    expect(await webApi.getConfig('schoolLevel')).toBe('고등학교');
+    expect(await webApi.getConfig('schoolLevel')).toBe('초등학교');
     expect(await webApi.getConfig('privacyModeEnabled')).toBe(true);
   });
 
