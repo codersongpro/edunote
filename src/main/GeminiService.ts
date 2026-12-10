@@ -8,9 +8,12 @@ import {
   selectVerifiedModels,
   selectFreeModels,
   selectEmergencyModels,
+  modelPreferenceFor,
+  orderByPreference,
   modelVersionOrder,
   isZeroQuotaError,
   type ApiTier,
+  type ModelPreference,
   getRetryDelayMs,
   isDailyQuotaError,
   isSearchGroundingUnavailableError,
@@ -213,16 +216,17 @@ async function resolveModelSelection(
   apiKey: string,
   apiTier: ApiTier,
   forceRefresh = false,
+  preference: ModelPreference = 'quality',
 ): Promise<ModelSelection> {
   const discovery = await discoverAvailableModelNames(ai, apiKey, forceRefresh);
   const keyId = modelKeyId(apiKey);
   if (discovery.names !== null) {
-    const freeSelection = apiTier === 'free' ? selectFreeModels(discovery.names) : null;
+    const freeSelection = apiTier === 'free' ? selectFreeModels(discovery.names, undefined, true, preference) : null;
     let chain = freeSelection ? freeSelection.chain : selectVerifiedModels(apiTier, discovery.names);
     let autoDiscovered = freeSelection?.autoDiscovered ?? [];
     if (chain.length === 0) {
       // 검증된 모델이 목록에 없어도 멈추지 않는다 — 비상 후보로 결과물을 끝까지 만든다.
-      chain = selectEmergencyModels(apiTier, discovery.names);
+      chain = selectEmergencyModels(apiTier, discovery.names, undefined, preference);
       const verifiedNames = new Set(VERIFIED_GENERAL_MODELS.map(model => model.name));
       autoDiscovered = chain.filter(model => !verifiedNames.has(model));
       return {
@@ -235,7 +239,8 @@ async function resolveModelSelection(
         autoDiscovered,
       };
     }
-    lastVerifiedModels.set(keyId, apiTier, chain, discovery.checkedAt);
+    // 목록 조회 실패 대비 기록은 기능과 무관하게 같은 후보 묶음이므로 quality 순서로 남긴다.
+    if (preference === 'quality' || apiTier === 'paid') lastVerifiedModels.set(keyId, apiTier, chain, discovery.checkedAt);
     return {
       chain,
       available: discovery.names.map(name => name.replace(/^models\//, '')).filter(name => name.startsWith('gemini-')).sort(),
@@ -243,7 +248,9 @@ async function resolveModelSelection(
       verificationStatus: 'verified',
       checkedAt: discovery.checkedAt,
       selectionReason: apiTier === 'free'
-        ? `생성 속도가 빠른 최신 무료 Lite 모델을 먼저 쓰고, 한도를 넘으면 다음 Lite와 최신 Flash로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 Lite 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
+        ? `${preference === 'fast'
+          ? '짧은 글이라 응답이 빠른 최신 무료 Lite 모델을 먼저 쓰고, 한도를 넘으면 다음 Lite와 최신 Flash로 넘어갑니다.'
+          : '긴 문서·형식이 정해진 결과물이라 가장 새 무료 Flash 모델을 먼저 쓰고, 한도를 넘으면 다음 Flash와 최신 Lite로 넘어갑니다.'}${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
         : '공식 정책에서 유료 제공·정식 지원·생성 가능 여부를 확인한 뒤, 기존 Pro → Flash → Lite 우선순위와 계열별 최신 순서로 선택했습니다.',
       autoDiscovered,
     };
@@ -260,7 +267,9 @@ async function resolveModelSelection(
     ? cached
     : null;
   // 목록 조회가 실패해도 생성은 멈추지 않는다. 최근 확인한 후보가 없으면 검증 목록을 그대로 시도한다.
-  const chain = cachedChain?.length ? cachedChain : selectEmergencyModels(apiTier, null);
+  const chain = cachedChain?.length
+    ? (apiTier === 'free' ? orderByPreference(cachedChain, preference) : cachedChain)
+    : selectEmergencyModels(apiTier, null, undefined, preference);
   return {
     chain,
     available: [],
@@ -279,8 +288,11 @@ async function resolveModelSelection(
 // 실제 목록으로 확인할 수 있게 하는 것이 목적이다.
 export interface ModelDiagnostics {
   apiTier: ApiTier;
-  // 실제로 시도하는 순서 (무료 모드는 자동 탐색한 새 모델이 앞에 붙을 수 있다)
+  // 실제로 시도하는 순서 (무료 모드는 자동 탐색한 새 모델이 앞에 붙을 수 있다).
+  // 무료 모드에서는 긴 문서·형식이 정해진 결과물에 쓰는 순서다.
   chain: string[];
+  // 무료 모드에서 짧은 글(생기부 문구·일지·질문 답변)에 쓰는 순서. 유료 모드는 chain과 같다.
+  fastChain: string[];
   // 이 키로 조회된 gemini 모델 전체
   available: string[];
   // 이번 모델 목록 조회가 실패해 마지막 검증 후보를 쓰는 경우
@@ -304,11 +316,13 @@ export async function getModelDiagnostics(
 ): Promise<ModelDiagnostics> {
   const ai = new GoogleGenAI({ apiKey });
   const selection = await resolveModelSelection(ai, apiKey, apiTier, forceRefresh);
+  const fastSelection = apiTier === 'free' ? await resolveModelSelection(ai, apiKey, apiTier, false, 'fast') : selection;
   const blocked = [...new Set([...notFreeModels.keys(), ...permanentlyBlockedModels.keys(), ...quotaBlockedModels.keys()])].filter(isBlocked);
   const selectedModel = selection.chain.find(model => !blocked.includes(model)) ?? '';
   return {
     apiTier,
     chain: selection.chain,
+    fastChain: fastSelection.chain,
     available: selection.available,
     listFailed: selection.listFailed,
     blocked,
@@ -319,7 +333,7 @@ export async function getModelDiagnostics(
     policyUpdatedAt: MODEL_POLICY_UPDATED_AT,
     policySource: MODEL_POLICY_SOURCE,
     selectionReason: selection.selectionReason,
-    autoDiscovered: selection.autoDiscovered,
+    autoDiscovered: [...new Set([...selection.autoDiscovered, ...fastSelection.autoDiscovered])],
   };
 }
 
@@ -463,8 +477,9 @@ async function generateWithModelChain<T>(
   requireTools = false,
   hasTokenCap = false,
   excludeModels: readonly string[] = [],
+  preference: ModelPreference = 'quality',
 ): Promise<{ result: T; model: string; fallbacks: ModelFallbackInfo[] }> {
-  const selection = await resolveModelSelection(ai, apiKey, apiTier);
+  const selection = await resolveModelSelection(ai, apiKey, apiTier, false, preference);
   const autoDiscovered = new Set(selection.autoDiscovered);
   let lastError: unknown = null;
   const fallbacks: ModelFallbackInfo[] = [];
@@ -651,7 +666,7 @@ export async function generateContent(
     );
     assertGenerationResponseAccepted(result);
     return { text: assertJsonWhenRequested(options, validateGeneratedResponse(result, result.text ?? '')), grounding: extractGroundingInfo(result) };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels, modelPreferenceFor(options));
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 
@@ -669,7 +684,7 @@ export async function generateContentMultipart(
     );
     assertGenerationResponseAccepted(result);
     return { text: assertJsonWhenRequested(options, validateGeneratedResponse(result, result.text ?? '')), grounding: extractGroundingInfo(result) };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels, modelPreferenceFor(options));
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 
@@ -727,7 +742,7 @@ export async function generateContentMultipartStream(
     }
     validateGeneratedResponse(lastResponse ?? ({} as GenerateContentResponse), full);
     return { text: assertJsonWhenRequested(options, full), grounding };
-  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels);
+  }, options?.useSearchGrounding === true, options?.requireSearchGrounding === true, options?.maxOutputTokens !== undefined, options?.excludeModels, modelPreferenceFor(options));
   return { text: result.text, model, fallbacks, ...(result.grounding ? { grounding: result.grounding } : {}) };
 }
 

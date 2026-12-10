@@ -379,8 +379,8 @@ edunote
 고정된 모델 하나를 쓰지 않고, API 키로 실제 조회한 모델 목록(`ai.models.list()`, 키별 6시간 캐시)에서 요금제별 규칙으로 최대 3개(`MAX_CHAIN_LENGTH`)를 골라 폴백 체인으로 쓴다. 선택 로직은 `src/main/modelChain.ts`, 호출과 차단 관리는 `src/main/GeminiService.ts`가 맡는다.
 
 - **검증 목록** `VERIFIED_GENERAL_MODELS`: 공식 모델·가격·사용 중단 문서로 무료·유료 제공 여부와 정식 상태를 확인한 모델. 확인 기준일은 `MODEL_POLICY_UPDATED_AT`이다.
-- **무료 모드** `selectFreeModels`: 속도를 우선해 이 키에서 쓸 수 있는 검증된 최신 Lite 두 개를 앞에 두고, 마지막 자리에 가장 새 무료 Flash를 품질 보완 후보로 둔다. Lite가 없으면 Flash를 최신순으로 채운다.
-- **새 모델 자동 탐색(무료 모드만)** `discoverNewLiteModels`: 검증 목록에 없지만 `gemini-<버전>-<계열>-lite` 정식판 이름이고, 검증된 최신 Lite보다 버전이 높은 모델을 최대 2개까지 후보 맨 앞에 넣는다. Lite가 아닌 새 모델은 실패 시도로 응답이 늦어지므로 무료 후보에 넣지 않는다. 미리보기·실험판·음성·이미지·임베딩 모델은 뺀다. 무료 키는 결제가 연결되지 않아 시도만으로 과금되지 않는다. 무료 등급에서 제공하지 않는 모델(`limit: 0`, `isZeroQuotaError`)이거나 자동 탐색 모델이 접근을 거부하면 24시간(`NOT_FREE_BLOCK_MS`) 동안 뺀다.
+- **무료 모드** `selectFreeModels(…, preference)`: 기능별로 순서를 나눈다. `modelPreferenceFor`가 호출 옵션을 보고 판단한다. 출력 상한이 8192 이하이고 JSON 형식·웹 검색이 아니면 `fast`(생기부 문구·일지·QA)로 보고 검증된 최신 Lite 두 개 → 최신 Flash 순서로 고른다. 그 밖은 `quality`(문서·수업자료·슬라이드·퀴즈·점검)로 보고 최신 Flash 두 개 → 최신 Lite 순서로 고른다. 모델 진단은 `chain`(quality)과 `fastChain`(fast)을 함께 돌려준다.
+- **새 모델 자동 탐색(무료 모드만)** `discoverNewFamilyModels`: 검증 목록에 없지만 `gemini-<버전>-flash` 또는 `gemini-<버전>-flash-lite` 정식판 이름이고, 같은 계열의 검증된 최신 모델보다 버전이 높은 모델을 계열마다 최대 2개까지 해당 순서 맨 앞에 넣는다. 이름을 모르는 새 계열(argon 등)은 헛시도로 응답이 늦어지므로 넣지 않는다. 미리보기·실험판·음성·이미지·임베딩 모델은 뺀다. 무료 키는 결제가 연결되지 않아 시도만으로 과금되지 않는다. 무료 등급에서 제공하지 않는 모델(`limit: 0`, `isZeroQuotaError`)이거나 자동 탐색 모델이 접근을 거부하면 24시간(`NOT_FREE_BLOCK_MS`) 동안 뺀다.
 - **유료 모드** `selectVerifiedModels`: 과금 위험 때문에 검증 목록만 쓰고, Pro → Flash → Lite 순서와 계열별 최신 순서를 따른다.
 - 분당 한도는 같은 모델로 한 번 더 시도하고, 일일 한도는 10분, 접근 거부는 1시간 동안 그 모델을 빼고 다음 후보로 넘어간다. 목록 조회에 실패하면 같은 키·요금제로 24시간 안에 확인한 후보만 "최신 여부 미확인" 상태로 다시 쓴다.
 - 설정의 모델 진단(`getModelDiagnostics`)은 후보, 현재 선택, 최근 실제 사용 모델, 새로 찾은 모델(`autoDiscovered`), 선택 이유를 보여 준다.

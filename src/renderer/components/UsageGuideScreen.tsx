@@ -364,6 +364,10 @@ const UsageGuideScreen: React.FC = () => {
               <p className="text-xs leading-relaxed">무료 모드인데 유료 키만 저장되어 있으면 쓸 키가 없다고 안내합니다. 무료 모드에서는 의도하지 않은 과금을 막기 위해 유료 키를 대신 쓰지 않습니다. 설정에서 「유료」 모드로 바꾸거나 무료 키를 넣어 주세요.</p>
             </div>
             <div>
+              <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. 기능마다 결과를 만든 모델 이름이 다릅니다.</p>
+              <p className="text-xs leading-relaxed">무료 모드는 기능에 따라 모델을 나눠 씁니다. 생기부 문구·업무 일지·질문 답변처럼 짧은 글은 빠른 Lite 모델로 만들고, 문서·수업자료·슬라이드·퀴즈·점검처럼 길거나 형식이 정해진 결과물은 품질이 좋은 Flash 모델로 만듭니다. 그래서 긴 결과물은 짧은 글보다 시간이 더 걸립니다. 한 모델이 한도를 넘으면 다른 모델로 이어서 만듭니다. 설정의 「모델 진단」에서 두 순서를 모두 볼 수 있습니다.</p>
+            </div>
+            <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">Q. AI 생성 결과를 그대로 사용해도 되나요?</p>
               <p className="text-xs leading-relaxed">아니요. AI 결과는 초안입니다. 사실관계, 학생 개인정보, 학교 상황에 맞는 표현을 반드시 검토·수정해야 합니다.</p>
             </div>

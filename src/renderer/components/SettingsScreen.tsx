@@ -522,7 +522,7 @@ const SettingsScreen: React.FC = () => {
             </label>
             <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">
               {apiTier === 'free'
-                ? '빠르게 만들도록 가장 새 무료 Lite 모델을 먼저 쓰고, 한도를 넘으면 다음 Lite와 Flash 모델로 바꿉니다. Google이 새 Lite 모델을 내면 업데이트 없이 먼저 시도합니다.'
+                ? '기능에 따라 모델을 나눠 씁니다. 생기부 문구·일지·질문 답변처럼 짧은 글은 빠른 Lite 모델을, 문서·수업자료·슬라이드·퀴즈·점검처럼 길거나 형식이 정해진 결과물은 품질이 좋은 Flash 모델을 먼저 씁니다. 한도를 넘으면 다른 모델로 바꾸고, Google이 같은 계열의 새 모델을 내면 업데이트 없이 먼저 시도합니다.'
                 : '앱이 확인한 유료 모델 중에서 자동으로 고릅니다. 과금을 막기 위해 확인되지 않은 새 모델은 쓰지 않습니다.'}
             </p>
             {modelInfoError && (
