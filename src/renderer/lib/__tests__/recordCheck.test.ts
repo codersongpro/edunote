@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SchoolLevel } from '../../types';
-import { applyIssueFixes, checkRecords, similarity } from '../recordCheck';
+import { applyIssueFixes, checkRecords, recordIssueGroup, recordIssueKey, similarity } from '../recordCheck';
 import type { RecordIssue } from '../recordCheck';
 import { classifyArea, makeStudentLabeler, parseCsv, parseRecordTable, parseRecordText } from '../recordParse';
 import type { RecordEntry } from '../recordParse';
@@ -84,6 +84,24 @@ describe('recordCheck', () => {
     expect(has(issues, '오타·맞춤법', '역할')).toBe(true);
     expect(has(issues, '띄어쓰기·부호', '할 수 있')).toBe(true);
     expect(applyIssueFixes(e.text, issues)).toBe('맡은 역할을 금세 해내며 문제를 해결할 수 있음.');
+  });
+
+  it('명확한 오탈자와 빈 칸을 우선 표시하고 문맥 알림은 확인 필요로 분류한다', () => {
+    const records = [
+      entry({ text: '모둠 활동을 정리햇음. 토익 점수가 있다고 밝힘.' }),
+      entry({ text: '', grade: 3 }),
+      entry({ text: '친구를 잘 도우며 이를 바탕으로' }),
+      entry({ text: '간간히 들려오는 소리에 집중함. 햇볕에 바램 여부를 관찰함. 도구로써의 기능을 살펴보고 통에서 돌을 들어냄.' }),
+    ];
+    const issues = checkRecords(records, elem);
+    expect(issues.filter(issue => recordIssueGroup(issue) === 'priority').map(issue => issue.category))
+      .toEqual(['오타·맞춤법', '누락']);
+    expect(issues.some(issue => issue.category === '기재 금지' && recordIssueGroup(issue) === 'review')).toBe(true);
+    expect(issues.some(issue => issue.message.includes('중간에 끊긴') && recordIssueGroup(issue) === 'review')).toBe(true);
+    const typo = issues.find(issue => issue.category === '오타·맞춤법')!;
+    const repeated = checkRecords(records, elem).find(issue => issue.category === '오타·맞춤법')!;
+    expect(repeated.id).not.toBe(typo.id);
+    expect(recordIssueKey(repeated)).toBe(recordIssueKey(typo));
   });
 
   it('높임말과 평서형 종결을 알려 준다', () => {

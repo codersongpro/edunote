@@ -1,3 +1,4 @@
+import { givenNameInRecord } from './recordParse';
 // 생기부 오류 점검 — AI 정밀 점검으로 보낼 내용을 만든다.
 // 보내기 전에 화면에서 똑같은 내용을 미리 보여 주므로, 여기서 만든 글이 곧 외부로 나가는 전부다.
 // - 생기부 기록 영역(행발·세특·창체 등)의 본문만 보낸다. 영역을 알 수 없는 글, 인적사항, 머리말·꼬리말은 보내지 않는다.
@@ -65,7 +66,7 @@ export function scrubRecordText(text: string): string {
 
 export function buildAiPayload(entries: RecordEntry[], options: AiPayloadOptions = {}): AiPayload {
   const rosterNames = options.rosterNames ?? [];
-  const withText = entries.filter(e => e.text.trim());
+  const withText = entries.filter(e => !e.structured && e.text.trim());
   // 생기부 기록 영역으로 확인된 글만 보낸다.
   const records = withText.filter(e => e.kind !== 'other');
   const excludedOther = withText.length - records.length;
@@ -90,7 +91,11 @@ export function buildAiPayload(entries: RecordEntry[], options: AiPayloadOptions
     // 학교명·담임·출력자 이름은 복원하지 않는 '○○○'로 바꾼다(학생 이름보다 먼저 — 긴 학교명 속 이름 겹침 방지).
     for (const name of otherNames) if (!names.includes(name)) out = out.split(name).join('○○○');
     out = scrubRecordText(out).replace(PHONE_RE, '(전화번호)');
-    for (const [name, token] of pairs) out = out.split(name).join(token);
+    for (const [name, token] of pairs) {
+      const alias = givenNameInRecord(name);
+      if (alias) out = out.replace(alias, '○○');
+      out = out.split(name).join(token);
+    }
     return out;
   };
   const restore = (text: string) => [...pairs]
@@ -110,7 +115,7 @@ export function buildAiPayload(entries: RecordEntry[], options: AiPayloadOptions
     }
     current.entryIds.push(entry.id);
     current.nodes.push(node);
-    current.labels.push(entry.kind === 'other' ? '기타' : AREA_KIND_LABELS[entry.kind]);
+    current.labels.push(entry.kind === 'other' ? '기타' : entry.grade ? entry.area : AREA_KIND_LABELS[entry.kind]);
     size += node.length;
     totalChars += node.length;
   }

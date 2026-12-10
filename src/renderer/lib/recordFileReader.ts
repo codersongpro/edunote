@@ -42,7 +42,7 @@ async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; page
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       const items: PdfPageInfo['items'] = [];
-      const lines: Array<{ y: number; parts: Array<{ x: number; s: string; item: number }> }> = [];
+      const lines: Array<{ y: number; parts: Array<{ x: number; right: number; s: string; item: number }> }> = [];
       for (const item of content.items) {
         if (!('str' in item) || !item.str) continue;
         const t = item.transform as number[];
@@ -61,12 +61,13 @@ async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; page
         });
         let line = lines.find(l => Math.abs(l.y - y) < 2.5);
         if (!line) { line = { y, parts: [] }; lines.push(line); }
-        line.parts.push({ x, s: item.str, item: index });
+        line.parts.push({ x, right: x + (item.width || 0), s: item.str, item: index });
       }
       lines.sort((a, b) => b.y - a.y);
       for (const l of lines) {
-        const joined = joinPdfLine(l.parts.sort((a, b) => a.x - b.x));
-        allLines.push({ text: joined.text, page: p - 1, itemOf: joined.itemOf, posOf: joined.posOf });
+        const ordered = l.parts.sort((a, b) => a.x - b.x);
+        const joined = joinPdfLine(ordered.map((part, i) => ({ ...part, gap: i ? part.x - ordered[i - 1].right : 0 })));
+        allLines.push({ text: joined.text, page: p - 1, baseline: l.y, itemOf: joined.itemOf, posOf: joined.posOf });
       }
       pages.push({ width: viewport.width, height: viewport.height, items });
       page.cleanup();
@@ -127,7 +128,7 @@ export async function readRecordFile(file: File, rosterNames: string[] = []): Pr
   if (kind === 'txt') return withName(parseTextWithSource(await decodeText(buffer), file.name, rosterNames));
   if (kind === 'pdf') {
     const pdf = await readPdf(buffer);
-    const parsed = parseRecordText(pdf.lines.map(l => l.text).join('\n'), rosterNames);
+    const parsed = parseRecordText(pdf.lines.map(l => l.text).join('\n'), rosterNames, pdf.lines);
     const source: RecordSource = { id: nextSourceId(), fileName: file.name, kind: 'pdf', lines: pdf.lines, pdf: { data: pdf.data, pages: pdf.pages } };
     return withName({ ...parsed, entries: parsed.entries.map(e => ({ ...e, sourceId: source.id })), sources: [source] });
   }

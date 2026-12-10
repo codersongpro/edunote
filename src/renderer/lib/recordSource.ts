@@ -14,6 +14,8 @@ export interface SourceLine {
   text: string;
   /** PDF 쪽 번호(0부터) */
   page?: number;
+  /** PDF 기준선 좌표(pt). 표에서 세로 가운데에 놓인 학년 표시를 구분하는 데 쓴다. */
+  baseline?: number;
   /** 글자마다 그 글자가 든 PDF 글자 조각 번호(-1은 조각 사이에 넣은 띄어쓰기) */
   itemOf?: number[];
   /** 글자마다 조각 안에서의 위치 */
@@ -153,14 +155,17 @@ function mergeBoxes(boxes: PdfMarkBox[]): PdfMarkBox[] {
 }
 
 /**
- * PDF 글자 조각들을 한 줄로 잇는다. 결과 글은 "조각을 띄어쓰기로 잇고, 연속 공백을 하나로, 앞뒤 공백 제거"와 같고,
+ * PDF 글자 조각들을 한 줄로 잇는다. 눈에 보이는 간격과 원본 공백을 보존하고,
  * 글자마다 어느 조각의 몇째 글자인지 함께 돌려준다.
  */
-export function joinPdfLine(parts: Array<{ item: number; s: string }>): { text: string; itemOf: number[]; posOf: number[] } {
+export function joinPdfLine(parts: Array<{ item: number; s: string; gap?: number }>): { text: string; itemOf: number[]; posOf: number[] } {
   let text = '';
   const itemOf: number[] = [];
   const posOf: number[] = [];
   for (const part of parts) {
+    if (text && !text.endsWith(' ') && !/^\s/.test(part.s) && (part.gap === undefined || part.gap > 1.5)) {
+      text += ' '; itemOf.push(-1); posOf.push(0);
+    }
     const s = part.s.replace(/\s+/g, ' ');
     for (let k = 0; k < s.length; k++) {
       if (s[k] === ' ' && (text === '' || text.endsWith(' '))) continue;
@@ -168,7 +173,6 @@ export function joinPdfLine(parts: Array<{ item: number; s: string }>): { text: 
       itemOf.push(part.item);
       posOf.push(k);
     }
-    if (text && !text.endsWith(' ')) { text += ' '; itemOf.push(-1); posOf.push(0); }
   }
   while (text.endsWith(' ')) { text = text.slice(0, -1); itemOf.pop(); posOf.pop(); }
   return { text, itemOf, posOf };

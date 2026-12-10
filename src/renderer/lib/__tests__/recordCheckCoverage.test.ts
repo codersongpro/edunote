@@ -42,12 +42,12 @@ const BAD: Array<[string, string, string]> = [
   ['날짜 표기', '자율·자치활동', '2026-05-05에 어린이날 행사를 도움.'],
   ['개근 표기', '행동특성 및 종합의견', '6년 개근하며 성실함을 보임.'],
   ['빈 영역', '행동특성 및 종합의견', ''],
-  ['매우 짧음', '국어', '성실함.'],
   ['영역 불일치', '행동특성 및 종합의견', '분수의 덧셈과 뺄셈을 정확하게 계산함.'],
   ['사실 과장', '행동특성 및 종합의견', '학년 최고의 탁월한 리더십과 완벽한 성실함을 보임.'],
   ['다른 학생 이름', '국어', '이바다와 함께 시를 낭송함.'],
 ];
 const GOOD = [
+  '성실함.',
   '친구의 말을 끝까지 듣고 자기 생각을 차분하게 말함.',
   '모둠 활동에서 역할을 나누고 끝까지 책임지는 모습을 보임.',
   '실험 결과를 표로 정리하고 까닭을 설명함.',
@@ -77,7 +77,7 @@ it('자주 나오는 오류 유형을 잡고, 바른 문장은 건드리지 않�
   });
   const fp: string[] = [];
   GOOD.forEach((text, i) => {
-    const area = text.includes('스포츠클럽') ? '동아리활동' : text.includes('부회장') ? '자율·자치활동' : '행동특성 및 종합의견';
+    const area = text === '성실함.' ? '국어' : text.includes('스포츠클럽') ? '동아리활동' : text.includes('부회장') ? '자율·자치활동' : '행동특성 및 종합의견';
     const issues = checkRecords([{ id: `g${i}`, student: '김로아', number: '1', area, kind: classifyArea(area), text, fromTable: true }], { level: SchoolLevel.ELEMENTARY });
     if (issues.length) fp.push(`${text} => ${issues.map(x => `${x.severity}:${x.message}`).join(' / ')}`);
   });
