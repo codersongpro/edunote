@@ -231,7 +231,7 @@ async function resolveModelSelection(
         listFailed: false,
         verificationStatus: 'latest-unconfirmed',
         checkedAt: discovery.checkedAt,
-        selectionReason: '이 키의 목록에서 앱이 검증한 모델을 찾지 못해, 쓸 수 있는 정식 모델을 최신순으로 시도합니다.',
+        selectionReason: '이 키의 목록에서 앱이 검증한 모델을 찾지 못해, 쓸 수 있는 정식 모델을 Lite 먼저 최신순으로 시도합니다.',
         autoDiscovered,
       };
     }
@@ -243,7 +243,7 @@ async function resolveModelSelection(
       verificationStatus: 'verified',
       checkedAt: discovery.checkedAt,
       selectionReason: apiTier === 'free'
-        ? `이 키에서 쓸 수 있는 가장 새 무료 정식 모델을 먼저 쓰고, 한도를 넘으면 다음 모델과 검증된 Lite로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
+        ? `생성 속도가 빠른 최신 무료 Lite 모델을 먼저 쓰고, 한도를 넘으면 다음 Lite와 최신 Flash로 넘어갑니다.${autoDiscovered.length ? ` ${autoDiscovered.join(', ')}은(는) 앱 검증 목록에 없던 새 Lite 모델이라 직접 시도해 보고, 무료로 쓸 수 없으면 하루 동안 빼 둡니다.` : ''}`
         : '공식 정책에서 유료 제공·정식 지원·생성 가능 여부를 확인한 뒤, 기존 Pro → Flash → Lite 우선순위와 계열별 최신 순서로 선택했습니다.',
       autoDiscovered,
     };
@@ -446,7 +446,7 @@ function toGenerateConfig(options?: GenerateOptions): Record<string, unknown> {
   return config;
 }
 
-// 검증된 모델 체인을 따라 생성을 시도한다. 목표는 "가장 새 무료 모델로, 그래도 결과물은 반드시".
+// 검증된 모델 체인을 따라 생성을 시도한다. 목표는 "빠른 최신 무료 모델로, 그래도 결과물은 반드시".
 // - 분당 제한(429 + retryDelay)이면 같은 모델로 1회 재시도 (문체 일관성 유지)
 // - 일일 한도·무료 미제공·접근 거부면 해당 모델을 차단하고 다음 모델로 폴백
 // - 출력 한도 도달이면 같은 모델을 출력 상한 없이 한 번 더, 그래도 안 되면 다음 모델

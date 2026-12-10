@@ -522,7 +522,7 @@ const SettingsScreen: React.FC = () => {
             </label>
             <p className="text-xs text-[#78716C] dark:text-[#9C8F87] leading-relaxed">
               {apiTier === 'free'
-                ? '가장 새 무료 모델을 먼저 쓰고, 한도를 넘으면 Lite 모델로 바꿉니다. Google이 새 모델을 내면 업데이트 없이 먼저 시도합니다.'
+                ? '빠르게 만들도록 가장 새 무료 Lite 모델을 먼저 쓰고, 한도를 넘으면 다음 Lite와 Flash 모델로 바꿉니다. Google이 새 Lite 모델을 내면 업데이트 없이 먼저 시도합니다.'
                 : '앱이 확인한 유료 모델 중에서 자동으로 고릅니다. 과금을 막기 위해 확인되지 않은 새 모델은 쓰지 않습니다.'}
             </p>
             {modelInfoError && (
