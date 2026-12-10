@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { SchoolLevel } from '../../types';
 import { checkRecords } from '../recordCheck';
@@ -10,7 +11,7 @@ import { rangesInSource, wholeEntryRanges } from '../recordSource';
 
 vi.mock('pdfjs-dist', () => import('pdfjs-dist/legacy/build/pdf.mjs'));
 vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({
-  default: createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs'),
+  default: pathToFileURL(createRequire(import.meta.url).resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href,
 }));
 
 describe('초등학교 6학년 시연용 PDF 회귀 점검', () => {
