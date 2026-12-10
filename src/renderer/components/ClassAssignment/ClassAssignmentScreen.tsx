@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { notifyToast } from '../../lib/toast';
 import { CRITERION_META, classLabel, criterionLabel, defaultConfig } from '../../lib/classAssignment/criteria';
+import { createExampleRoster } from '../../lib/classAssignment/example';
 import { suggestSwaps } from '../../lib/classAssignment/engine';
 import { buildResultWorkbook, buildTemplateWorkbook } from '../../lib/classAssignment/export';
 import { computeClassStats, evaluateCompliance, isolationThresholds } from '../../lib/classAssignment/metrics';
@@ -57,18 +58,25 @@ const DiagnosticList: React.FC<{ items: Diagnostic[] }> = ({ items }) => {
   );
 };
 
-const ClassAssignmentScreen: React.FC = () => {
-  const [students, setStudents] = useState<ClassStudent[]>([]);
-  const [fileName, setFileName] = useState('');
+interface AssignmentWorkspaceProps {
+  hidden?: boolean;
+  onOpenExample?: () => void;
+  onExitExample?: () => void;
+}
+
+const AssignmentWorkspace: React.FC<AssignmentWorkspaceProps> = ({ hidden, onOpenExample, onExitExample }) => {
+  const isExample = Boolean(onExitExample);
+  const [students, setStudents] = useState<ClassStudent[]>(() => isExample ? createExampleRoster() : []);
+  const [fileName, setFileName] = useState(isExample ? '초등학교 5학년 예시 명단' : '');
   const [parseDiagnostics, setParseDiagnostics] = useState<Diagnostic[]>([]);
   const [extraColumns, setExtraColumns] = useState<string[]>([]);
-  const [config, setConfig] = useState<AssignmentConfig>(() => defaultConfig());
+  const [config, setConfig] = useState<AssignmentConfig>(() => isExample ? defaultConfig(3) : defaultConfig());
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [working, setWorking] = useState<Assignment[]>([]);
   const [active, setActive] = useState(0);
   const [locks, setLocks] = useState<Assignment>({});
   const [autoLock, setAutoLock] = useState(true);
-  const [step, setStep] = useState<Step>('upload');
+  const [step, setStep] = useState<Step>(isExample ? 'setup' : 'upload');
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -79,6 +87,7 @@ const ClassAssignmentScreen: React.FC = () => {
 
   // ---------- 저장·복원 ----------
   useEffect(() => {
+    if (isExample) return;
     let alive = true;
     void loadWork().then(work => {
       if (!alive) return;
@@ -97,16 +106,16 @@ const ClassAssignmentScreen: React.FC = () => {
       setRestored(true);
     });
     return () => { alive = false; };
-  }, []);
+  }, [isExample]);
 
   useEffect(() => {
-    if (!restored || students.length === 0) return;
+    if (isExample || !restored || students.length === 0) return;
     const t = setTimeout(() => {
       void saveWork({ fileName, students, extraNumericColumns: extraColumns, config, scenarios, activeScenario: active, working, locks })
         .catch(() => notifyToast({ type: 'error', title: '반편성 작업을 자동 저장하지 못했습니다.' }));
     }, 800);
     return () => clearTimeout(t);
-  }, [restored, fileName, students, extraColumns, config, scenarios, active, working, locks]);
+  }, [isExample, restored, fileName, students, extraColumns, config, scenarios, active, working, locks]);
 
   // ---------- 파생 값 ----------
   const relations = useMemo(() => resolveRelations(students, config.twinsMode), [students, config.twinsMode]);
@@ -269,7 +278,7 @@ const ClassAssignmentScreen: React.FC = () => {
     try {
       const sc = scenarios[active] ?? null;
       const buf = await buildResultWorkbook(students, current, config, sc, compliance, extraColumns);
-      const name = `반편성결과_${(sc?.name ?? '조정안').replace(/[\s·]+/g, '_')}.xlsx`;
+      const name = `${isExample ? '반편성_예시결과' : '반편성결과'}_${(sc?.name ?? '조정안').replace(/[\s·]+/g, '_')}.xlsx`;
       const saved = await window.electronAPI.saveBuffer(buf, name);
       if (saved) notifyToast({ type: 'success', title: '엑셀로 저장했습니다.', description: saved });
     } catch {
@@ -300,6 +309,7 @@ const ClassAssignmentScreen: React.FC = () => {
   };
 
   // ---------- 화면 ----------
+  if (hidden) return null;
   const stepItems: Array<{ key: Step; label: string; enabled: boolean }> = [
     { key: 'upload', label: '1. 명단 올리기', enabled: true },
     { key: 'setup', label: '2. 기준 정하기', enabled: students.length > 0 },
@@ -317,7 +327,9 @@ const ClassAssignmentScreen: React.FC = () => {
             <h2 className={`text-lg font-bold ${strong}`}>반편성</h2>
             <p className={`text-xs ${muted}`}>성비·생활지도·학업·전학년 반 분포를 고르게 맞추고, 분리요청·쌍생아·고정 배정을 지켜 다음 학년도 반을 편성합니다.</p>
           </div>
-          {students.length > 0 && (
+          {isExample ? (
+            <button type="button" onClick={onExitExample} disabled={!!busy} className={btnSecondary}>예시 닫기</button>
+          ) : students.length > 0 && (
             <button type="button" onClick={() => void resetAll()} className={btnDanger}><Trash2 className="w-4 h-4" />모두 지우기</button>
           )}
         </div>
@@ -325,14 +337,16 @@ const ClassAssignmentScreen: React.FC = () => {
         <p className="flex gap-2 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2 leading-relaxed">
           <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
-            {isWeb
+            {isExample
+              ? '가상 학생 24명의 명단입니다. 기준을 바꿔 편성안을 만든 뒤, 결과를 비교하거나 학생을 다른 반으로 옮겨 보세요. 예시 작업은 자동 저장되지 않습니다.'
+              : isWeb
               ? '이 기능은 AI를 사용하지 않으며 학생 정보는 이 브라우저 밖으로 전송되지 않습니다. 작업 내용은 이 브라우저에 자동 저장되고 백업 파일에도 포함되니, 반편성이 끝나면 「모두 지우기」로 삭제해 주세요.'
               : '이 기능은 AI를 사용하지 않으며 학생 정보는 이 PC 밖으로 전송되지 않습니다. 작업 내용은 이 PC의 앱 데이터 폴더에 자동 저장되고 앱 백업 파일에도 포함되니, 반편성이 끝나면 「모두 지우기」로 삭제해 주세요.'}
           </span>
         </p>
 
         <nav className="flex flex-wrap gap-2" aria-label="반편성 단계">
-          {stepItems.map(s => (
+          {stepItems.filter(s => !isExample || s.key !== 'upload').map(s => (
             <button
               key={s.key}
               type="button"
@@ -380,6 +394,15 @@ const ClassAssignmentScreen: React.FC = () => {
               <span className={`text-xs ${muted}`}>이전에 저장한 결과 파일을 올리면 배정반도 함께 불러옵니다.</span>
               <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={e => void handleFile(e.target.files?.[0])} />
             </label>
+            <div className={`${card} md:col-span-2 p-4 flex flex-wrap items-center justify-between gap-3`}>
+              <div className="space-y-1">
+                <h3 className={`text-sm font-bold ${strong}`}>반편성 예시</h3>
+                <p className={`text-xs leading-relaxed ${muted}`}>초등학교 가상 학생 24명으로 분리요청, 쌍생아, 고정 배정을 체험해 보세요.</p>
+              </div>
+              <button type="button" onClick={onOpenExample} disabled={!!busy} className={btnSecondary}>
+                <Lightbulb className="w-4 h-4" />예시로 체험하기
+              </button>
+            </div>
             {students.length > 0 && (
               <div className="md:col-span-2 text-xs text-right">
                 <button type="button" className="font-bold text-emerald-700 dark:text-emerald-300" onClick={() => setStep('setup')}>지금 명단({students.length}명)으로 계속하기 →</button>
@@ -635,6 +658,16 @@ const ClassAssignmentScreen: React.FC = () => {
         )}
       </div>
     </div>
+  );
+};
+
+const ClassAssignmentScreen: React.FC = () => {
+  const [showExample, setShowExample] = useState(false);
+  return (
+    <>
+      <AssignmentWorkspace hidden={showExample} onOpenExample={() => setShowExample(true)} />
+      {showExample && <AssignmentWorkspace onExitExample={() => setShowExample(false)} />}
+    </>
   );
 };
 

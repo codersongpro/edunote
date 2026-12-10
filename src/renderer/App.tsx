@@ -143,7 +143,7 @@ const App: React.FC = () => {
   const [globalProgress, setGlobalProgress] = useState(0);
 
   const [mode, setMode] = useState<AppMode>(AppMode.HOME);
-  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(SchoolLevel.HIGH);
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(SchoolLevel.ELEMENTARY);
   const [showSchoolLevelModal, setShowSchoolLevelModal] = useState(false);
   const [showDisclaimerModal, setShowDisclaimerModal] = useState(false);
   const [onboardingStep, setOnboardingStep] = useState(1);
@@ -157,7 +157,12 @@ const App: React.FC = () => {
   const [onboardingInstitution, setOnboardingInstitution] = useState('');
   const [onboardingGradeClass, setOnboardingGradeClass] = useState('');
   const [onboardingShowCloudAlt, setOnboardingShowCloudAlt] = useState(false);
-  const [hasEnteredStudentSection, setHasEnteredStudentSection] = useState(false);
+  const [savedGradeClass, setSavedGradeClass] = useState('');
+  const [hasSavedClassProfile, setHasSavedClassProfile] = useState(false);
+  const [pendingRecordMode, setPendingRecordMode] = useState<AppMode | null>(null);
+  const [recordSchoolLevel, setRecordSchoolLevel] = useState<SchoolLevel>(SchoolLevel.ELEMENTARY);
+  const [recordGradeClass, setRecordGradeClass] = useState('');
+  const [savingRecordProfile, setSavingRecordProfile] = useState(false);
   const [studentSectionOpen, setStudentSectionOpen] = useState(false);
   const [adminSectionOpen, setAdminSectionOpen] = useState(false);
   const [classToolsInitialTab, setClassToolsInitialTab] = useState<'qr' | 'lucky' | 'chat'>('qr');
@@ -365,7 +370,7 @@ const App: React.FC = () => {
     initAudioUnlock();
     const init = async () => {
       try {
-        const [hn, sl, dm, lastUsable, version, apiTier, teacherName, institution, gradeClass, fz] = await Promise.all([
+        const [hn, sl, dm, lastUsable, version, apiTier, teacherName, institution, gradeClass, onboardingDismissed, fz] = await Promise.all([
           window.electronAPI.hasApiKey(),
           window.electronAPI.getConfig('schoolLevel'),
           window.electronAPI.getConfig('darkMode'),
@@ -375,23 +380,28 @@ const App: React.FC = () => {
           window.electronAPI.getConfig('teacherName'),
           window.electronAPI.getConfig('institution'),
           window.electronAPI.getConfig('gradeClass'),
+          window.electronAPI.getConfig('onboardingDismissed'),
           window.electronAPI.getConfig('fontSize'),
         ]);
         setHasApiKey(hn as boolean);
-        setShowApiKeyLimitModal(!(hn as boolean));
         setAppVersion(version as string);
         setOnboardingApiTier((apiTier as 'free' | 'paid') || 'free');
         setOnboardingTeacherName(String(teacherName || ''));
         setOnboardingInstitution(String(institution || ''));
-        setOnboardingGradeClass(String(gradeClass || ''));
+        const savedClass = typeof gradeClass === 'string' ? gradeClass.trim() : '';
+        setOnboardingGradeClass(savedClass);
+        setSavedGradeClass(savedClass);
+        setHasSavedClassProfile(Boolean(savedClass) || onboardingDismissed === true);
         if (hn) {
           setApiKeyAvailability(lastUsable ? 'usable' : 'unknown');
           setOnboardingApiStatus('saved');
         }
-        if (sl) { setSchoolLevel(sl as SchoolLevel); setHasEnteredStudentSection(true); }
+        if (Object.values(SchoolLevel).includes(sl as SchoolLevel)) setSchoolLevel(sl as SchoolLevel);
         setDarkMode(dm == null ? true : !!(dm as boolean));
         if (typeof fz === 'number') setFontSize(fz);
-        setShowDisclaimerModal(true);
+        const needsOnboarding = !savedClass && onboardingDismissed !== true;
+        setShowDisclaimerModal(needsOnboarding);
+        setShowApiKeyLimitModal(!hn && needsOnboarding);
         setMode(AppMode.HOME);
       } catch {
         setMode(AppMode.HOME);
@@ -497,7 +507,11 @@ const App: React.FC = () => {
   // 닫기 동작이 있는 모달은 Esc로 닫을 수 있게 한다.
   // (면책 모달은 동의 체크가 필요해 닫기 동작이 없으므로 Esc를 적용하지 않는다.)
   useEscapeKey(showApiKeyLimitModal && !showDisclaimerModal, () => setShowApiKeyLimitModal(false));
-  useEscapeKey(showSchoolLevelModal, () => setShowSchoolLevelModal(false));
+  const closeSchoolLevelModal = () => {
+    setShowSchoolLevelModal(false);
+    setPendingRecordMode(null);
+  };
+  useEscapeKey(showSchoolLevelModal && !savingRecordProfile, closeSchoolLevelModal);
 
   const handleAcceptDisclaimer = () => {
     setShowDisclaimerModal(false);
@@ -571,25 +585,34 @@ const App: React.FC = () => {
     }
   };
 
+  const updateSchoolProfile = (level: SchoolLevel, gradeClass: string) => {
+    setSchoolLevel(level);
+    setSavedGradeClass(gradeClass);
+    if (gradeClass) setHasSavedClassProfile(true);
+    setOnboardingGradeClass(gradeClass);
+  };
+
   const handleSaveOnboardingProfile = async () => {
-    await window.electronAPI.setConfig({
-      teacherName: onboardingTeacherName,
-      institution: onboardingInstitution,
-      schoolLevel,
-      gradeClass: onboardingGradeClass,
-    });
-    setHasEnteredStudentSection(true);
-    showToast({ type: 'success', title: '기본 정보 저장 완료' });
+    const gradeClass = onboardingGradeClass.trim();
+    try {
+      await window.electronAPI.setConfig({
+        teacherName: onboardingTeacherName,
+        institution: onboardingInstitution,
+        schoolLevel,
+        gradeClass,
+        ...(gradeClass ? { onboardingDismissed: true } : {}),
+      });
+      updateSchoolProfile(schoolLevel, gradeClass);
+      showToast({ type: 'success', title: '기본 정보 저장 완료' });
+      return true;
+    } catch {
+      showToast({ type: 'error', title: '기본 정보를 저장하지 못했습니다.' });
+      return false;
+    }
   };
 
   const handleFinishOnboarding = async () => {
-    await window.electronAPI.setConfig({
-      teacherName: onboardingTeacherName,
-      institution: onboardingInstitution,
-      schoolLevel,
-      gradeClass: onboardingGradeClass,
-    });
-    setHasEnteredStudentSection(true);
+    if (!await handleSaveOnboardingProfile()) return;
     setShowApiKeyLimitModal(false);
     handleAcceptDisclaimer();
   };
@@ -628,24 +651,38 @@ const App: React.FC = () => {
     await window.electronAPI.setConfig({ fontSize: 100 });
   };
 
+  const openSchoolLevelModal = (nextMode: AppMode | null = null) => {
+    setRecordSchoolLevel(schoolLevel);
+    setRecordGradeClass(savedGradeClass);
+    setPendingRecordMode(nextMode);
+    setMobileNavOpen(false);
+    setShowSchoolLevelModal(true);
+  };
+
   const handleModeChange = (newMode: AppMode) => {
-    if (SCHOOL_LEVEL_REQUIRED_MODES.includes(newMode) && !hasEnteredStudentSection) {
-      setShowSchoolLevelModal(true);
-      setState(prev => ({ ...prev, _pendingMode: newMode } as any));
+    if (SCHOOL_LEVEL_REQUIRED_MODES.includes(newMode) && !hasSavedClassProfile) {
+      openSchoolLevelModal(newMode);
       return;
     }
     goTo(newMode);
   };
 
-  const handleSchoolLevelSelect = (level: SchoolLevel) => {
-    setSchoolLevel(level);
-    setHasEnteredStudentSection(true);
-    setShowSchoolLevelModal(false);
-    window.electronAPI.setConfig({ schoolLevel: level });
-    const pendingMode = (state as any)._pendingMode;
-    if (pendingMode) {
-      goTo(pendingMode);
-      setState(prev => { const s = { ...prev }; delete (s as any)._pendingMode; return s; });
+  const handleSaveRecordProfile = async () => {
+    const gradeClass = recordGradeClass.trim();
+    setSavingRecordProfile(true);
+    try {
+      await window.electronAPI.setConfig({
+        schoolLevel: recordSchoolLevel,
+        gradeClass,
+        ...(gradeClass ? { onboardingDismissed: true } : {}),
+      });
+      updateSchoolProfile(recordSchoolLevel, gradeClass);
+      if (pendingRecordMode) goTo(pendingRecordMode);
+      closeSchoolLevelModal();
+    } catch {
+      showToast({ type: 'error', title: '학교급과 학급을 저장하지 못했습니다.' });
+    } finally {
+      setSavingRecordProfile(false);
     }
   };
 
@@ -922,7 +959,7 @@ const App: React.FC = () => {
       case AppMode.MY_AI_TOOLS:
       case AppMode.MY_AI_TOOLS_SHARED:
         return <MyToolsScreen activeTab={myToolsActiveTab} onTabChange={handleMyToolsTabChange} schoolLevel={schoolLevel} />;
-      case AppMode.SETTINGS: return <SettingsScreen />;
+      case AppMode.SETTINGS: return <SettingsScreen savedSchoolLevel={schoolLevel} savedGradeClass={savedGradeClass} onSchoolProfileSaved={updateSchoolProfile} />;
       case AppMode.ABOUT: return <AboutScreen />;
       case AppMode.DEMO_SAMPLES: return <DemoSamplesScreen />;
       default: return null;
@@ -1195,7 +1232,7 @@ const App: React.FC = () => {
                       {[SchoolLevel.ELEMENTARY, SchoolLevel.MIDDLE, SchoolLevel.HIGH].map(level => (
                         <button
                           key={level}
-                          onClick={() => handleSchoolLevelSelect(level)}
+                          onClick={() => setSchoolLevel(level)}
                           className={`py-2.5 text-sm font-bold rounded-lg border transition-colors ${
                             schoolLevel === level
                               ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-300'
@@ -1355,18 +1392,31 @@ const App: React.FC = () => {
                 <School className="w-5 h-5 text-blue-500" />
                 <h2 id="schoollevel-modal-title" className="text-lg font-bold text-[#1C1917] dark:text-[#F0EBE6]">학교급 선택</h2>
               </div>
-              <p className="text-sm text-[#78716C] dark:text-[#9C8F87] mb-5">학생기록 AI는 학교급에 따라 다른 결과를 생성합니다.</p>
-              <div className="space-y-2">
-                {[SchoolLevel.ELEMENTARY, SchoolLevel.MIDDLE, SchoolLevel.HIGH].map(level => (
-                  <button
-                    key={level}
-                    onClick={() => handleSchoolLevelSelect(level)}
-                    className="w-full py-3 text-sm font-bold rounded-lg border-2 border-[#EDE8E1] dark:border-[#2E2822] hover:border-blue-500 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/30 dark:text-[#C4B8B0] transition-all"
-                  >
-                    {level}
-                  </button>
-                ))}
-              </div>
+              <p className="text-sm text-[#78716C] dark:text-[#9C8F87] mb-4">학생기록AI에 적용할 학교급을 선택하세요. 학년·반을 저장하면 다음부터 바로 열립니다.</p>
+              <form className="space-y-3" onSubmit={e => { e.preventDefault(); void handleSaveRecordProfile(); }}>
+                <label className="block text-sm font-medium">
+                  학교급
+                  <select value={recordSchoolLevel} onChange={e => setRecordSchoolLevel(e.target.value as SchoolLevel)}
+                    className="mt-1 w-full rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] p-2">
+                    {Object.values(SchoolLevel).map(level => <option key={level} value={level}>{level}</option>)}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium">
+                  담당 학년/반
+                  <input value={recordGradeClass} onChange={e => setRecordGradeClass(e.target.value)} placeholder="예: 5학년 2반"
+                    className="mt-1 w-full rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] p-2" />
+                </label>
+                <div className="flex flex-wrap justify-end gap-2">
+                  {pendingRecordMode && (
+                    <button type="button" disabled={savingRecordProfile} onClick={() => { goTo(pendingRecordMode); closeSchoolLevelModal(); }}
+                      className="px-3 py-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">나중에</button>
+                  )}
+                  <button type="button" disabled={savingRecordProfile} onClick={closeSchoolLevelModal}
+                    className="px-3 py-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">닫기</button>
+                  <button type="submit" disabled={savingRecordProfile}
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">저장</button>
+                </div>
+              </form>
             </div>
           </div>
         )}
@@ -1523,7 +1573,7 @@ const App: React.FC = () => {
             )}
 
             <button
-              onClick={() => { setMobileNavOpen(false); setShowSchoolLevelModal(true); }}
+              onClick={() => openSchoolLevelModal()}
               className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-[#EDE8E1] dark:bg-[#2E2822]/40 text-[#78716C] dark:text-[#C4B8B0] hover:bg-[#E7E5E4] dark:hover:bg-[#2E2822]/70 transition-all shadow-sm"
             >
               <School className="w-4 h-4 shrink-0" />
@@ -1694,9 +1744,7 @@ const App: React.FC = () => {
                   <span className="text-sm font-bold tracking-wide truncate">학생기록AI</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  {hasEnteredStudentSection && (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300">{schoolLevel}</span>
-                  )}
+                  <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300">{schoolLevel}</span>
                   {studentSectionOpen ? <ChevronDown className="w-3 h-3 opacity-80" /> : <ChevronRight className="w-3 h-3 opacity-80" />}
                 </div>
               </button>
@@ -1919,6 +1967,14 @@ const App: React.FC = () => {
                   );
                 })}
               </div>
+            </div>
+          )}
+          {SCHOOL_LEVEL_REQUIRED_MODES.includes(mode) && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDE8E1] px-4 py-2 text-xs dark:border-[#2E2822]">
+              <span className="text-[#57534E] dark:text-[#C4B8B0]">{schoolLevel}{savedGradeClass ? ` · ${savedGradeClass}` : ''}</span>
+              <button type="button" onClick={() => openSchoolLevelModal()} className="font-semibold text-indigo-700 hover:underline dark:text-indigo-300">
+                학교급·학급 변경
+              </button>
             </div>
           )}
           {/* Generation progress banner */}

@@ -7,7 +7,7 @@
 
 import React from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileText, FileUp, Info, Loader2, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
+  AlertTriangle, CheckCircle2, ClipboardCopy, Download, Eraser, EyeOff, FileText, FileUp, Info, Loader2, Printer, ScanSearch, ShieldCheck, Sparkles, Wand2, X,
 } from 'lucide-react';
 import { AppMode, SchoolLevel } from '../types';
 import { useGenerationTracker } from '../hooks/useGenerationTracker';
@@ -16,7 +16,7 @@ import { copyPlainTextToClipboard } from '../lib/clipboard';
 import { toCsv } from '../lib/csv';
 import { describeGenerationError } from '../lib/generationErrors';
 import { getRosterGenerationExtras } from '../lib/generationSafety';
-import { mergeParsed, makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
+import { makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
 import type { ParsedRecords, RecordEntry } from '../lib/recordParse';
 import { parseTextWithSource, readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
 import RecordSourcePreview from './RecordSourcePreview';
@@ -26,6 +26,7 @@ import {
 import type { IssueSeverity, RecordIssue } from '../lib/recordCheck';
 import { buildAiPayload, formatChunkForPrompt } from '../lib/recordAiPayload';
 import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
+import { buildRecordSummaryPrint } from '../lib/recordSummaryPrint';
 import { reviewRecordChunk } from '../services/geminiService';
 
 const inputClass = 'w-full px-3 py-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-sm text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
@@ -38,8 +39,6 @@ const SEVERITY_STYLE: Record<IssueSeverity, { badge: string; mark: string; icon:
   warning: { badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300', mark: 'bg-amber-200/80 dark:bg-amber-800/60', icon: AlertTriangle },
   info: { badge: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300', mark: 'bg-sky-200/70 dark:bg-sky-800/50', icon: Info },
 };
-
-const LEVELS = [SchoolLevel.ELEMENTARY, SchoolLevel.MIDDLE, SchoolLevel.HIGH];
 
 // 문제 위치를 형광펜처럼 칠한 본문. 겹치는 구간은 더 심각한 문제의 색을 쓴다.
 function HighlightedText({ text, issues, activeId }: { text: string; issues: RecordIssue[]; activeId: string | null }) {
@@ -73,17 +72,15 @@ interface AiState {
 
 const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel }) => {
   const { startGeneration, updateProgress, endGeneration, isCancelRequested, callWithAbort } = useGenerationTracker(AppMode.RECORD_CHECK);
-  const [level, setLevel] = React.useState<SchoolLevel>(schoolLevel);
-  React.useEffect(() => setLevel(schoolLevel), [schoolLevel]);
+  const level = schoolLevel;
 
-  const [files, setFiles] = React.useState<File[]>([]);
+  const [file, setFile] = React.useState<File | null>(null);
   const [pasted, setPasted] = React.useState('');
   const [isDragging, setIsDragging] = React.useState(false);
   const [reading, setReading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [parsed, setParsed] = React.useState<ParsedRecords | null>(null);
   const [entries, setEntries] = React.useState<RecordEntry[]>([]);
-  const [ruleIssues, setRuleIssues] = React.useState<RecordIssue[]>([]);
   const [aiIssues, setAiIssues] = React.useState<RecordIssue[]>([]);
   const [rosterNames, setRosterNames] = React.useState<string[]>([]);
   const [teacherName, setTeacherName] = React.useState('');
@@ -113,6 +110,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     return () => window.removeEventListener('edunote-generation-reset', handler);
   }, []);
 
+  const ruleIssues = React.useMemo(() => checkRecords(entries, { level, rosterNames }), [entries, level, rosterNames]);
   const issues = React.useMemo(() => [...ruleIssues, ...aiIssues], [ruleIssues, aiIssues]);
   const issuesByEntry = React.useMemo(() => {
     const map = new Map<string, RecordIssue[]>();
@@ -123,42 +121,59 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const students = React.useMemo(() => Array.from(new Set(entries.map(e => e.student))), [entries]);
   const summary = summarizeIssues(issues);
 
-  const addFiles = (list: FileList | File[]) => {
-    const accepted = Array.from(list).filter(f => /\.(pdf|xlsx|csv|txt|hwpx|hwp|xls)$/i.test(f.name));
-    if (accepted.length < Array.from(list).length) notifyToast({ type: 'error', title: 'PDF, 엑셀(xlsx), CSV, TXT, HWPX 파일만 올릴 수 있습니다.' });
-    setFiles(prev => [...prev, ...accepted.filter(f => !prev.some(p => p.name === f.name && p.size === f.size))].slice(0, 10));
+  const clearResults = () => {
+    setParsed(null);
+    setEntries([]);
+    setOriginalTexts(new Map());
+    setPreviewIssue(undefined);
+    setActiveIssue(null);
+    setStudentFilter('');
+    setAiIssues([]);
+    setAiConsent(false);
+    setAiOpen(false);
+    setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
   };
 
-  const recheck = React.useCallback((next: RecordEntry[], names = rosterNames, lv = level) => {
-    setRuleIssues(checkRecords(next, { level: lv, rosterNames: names }));
-  }, [rosterNames, level]);
+  const selectFile = (list: FileList) => {
+    if (reading || ai.status === 'running' || list.length === 0) return;
+    if (list.length > 1) {
+      setError('생활기록부와 나이스 종합일람표는 한 번에 파일 하나만 올려 주세요.');
+      return;
+    }
+    const next = list[0];
+    if (!/\.(pdf|xlsx|csv|txt|hwpx|hwp|xls)$/i.test(next.name)) {
+      setError('PDF, 엑셀(xlsx), CSV, TXT, HWPX 파일을 올려 주세요.');
+      return;
+    }
+    if (pasted.trim()) {
+      setError('파일로 점검하려면 먼저 붙여 넣은 글을 지워 주세요.');
+      return;
+    }
+    setFile(next);
+    setError('');
+    clearResults();
+  };
 
   const runCheck = async () => {
-    if (files.length === 0 && !pasted.trim()) { setError('파일을 올리거나 내용을 붙여넣어 주세요.'); return; }
+    if (reading || ai.status === 'running') return;
+    if (!file && !pasted.trim()) { setError('파일을 올리거나 내용을 붙여넣어 주세요.'); return; }
     const runId = ++runIdRef.current;
     setReading(true);
     setError('');
-    setAiIssues([]);
-    setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
+    clearResults();
     try {
       const [{ rosterNames: names }, teacher] = await Promise.all([
         getRosterGenerationExtras().catch(() => ({ rosterNames: [] as string[] })),
         Promise.resolve(window.electronAPI.getConfig('teacherName')).catch(() => ''),
       ]);
       setTeacherName(typeof teacher === 'string' ? teacher : '');
-      const parts: ParsedRecords[] = [];
-      for (const file of files) parts.push(await readRecordFile(file, names));
-      if (pasted.trim()) parts.push(parseTextWithSource(pasted, '붙여 넣은 글', names));
+      const result = file ? await readRecordFile(file, names) : parseTextWithSource(pasted, '붙여 넣은 글', names);
       if (runId !== runIdRef.current) return;
-      const merged = mergeParsed(parts);
-      if (merged.entries.length === 0) throw new RecordFileError('점검할 기록을 찾지 못했습니다. 파일 내용을 확인해 주세요.');
+      if (result.entries.length === 0) throw new RecordFileError('점검할 기록을 찾지 못했습니다. 파일 내용을 확인해 주세요.');
       setRosterNames(names);
-      setParsed(merged);
-      setEntries(merged.entries);
-      setOriginalTexts(new Map(merged.entries.map(e => [e.id, e.text])));
-      setPreviewIssue(undefined);
-      setRuleIssues(checkRecords(merged.entries, { level, rosterNames: names }));
-      setStudentFilter('');
+      setParsed(result);
+      setEntries(result.entries);
+      setOriginalTexts(new Map(result.entries.map(e => [e.id, e.text])));
     } catch (err) {
       if (runId !== runIdRef.current) return;
       setError(err instanceof RecordFileError ? err.message : `파일을 읽지 못했습니다. ${err instanceof Error ? err.message : ''}`.trim());
@@ -168,25 +183,12 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   const clearAll = () => {
-    runIdRef.current++;
-    setFiles([]);
+    setFile(null);
     setPasted('');
-    setParsed(null);
-    setEntries([]);
-    setOriginalTexts(new Map());
-    setPreviewIssue(undefined);
-    setRuleIssues([]);
-    setAiIssues([]);
     setError('');
-    setAi({ status: 'idle', done: 0, total: 0, error: '', model: '' });
-    setAiConsent(false);
+    clearResults();
     if (fileInputRef.current) fileInputRef.current.value = '';
-    notifyToast({ type: 'success', title: '올린 파일과 점검 결과를 지웠습니다.' });
-  };
-
-  const changeLevel = (next: SchoolLevel) => {
-    setLevel(next);
-    if (entries.length) recheck(entries, rosterNames, next);
+    notifyToast({ type: 'success', title: '올린 자료와 점검 결과를 지웠습니다.' });
   };
 
   const applyFixes = (entry: RecordEntry, only?: RecordIssue) => {
@@ -196,7 +198,6 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     if (text === entry.text) return;
     const next = entries.map(e => (e.id === entry.id ? { ...e, text } : e));
     setEntries(next);
-    recheck(next);
     // 글이 바뀌면 그 항목의 AI 제안 위치가 어긋나므로 지운다.
     setAiIssues(prev => prev.filter(i => i.entryId !== entry.id));
   };
@@ -275,6 +276,27 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
     if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
   };
+  const printSummary = async () => {
+    const rows = exportRows();
+    const html = buildRecordSummaryPrint({
+      schoolLevel: level,
+      guidelineYear: GUIDELINE_YEAR,
+      studentCount: students.length,
+      entryCount: entries.length,
+      issues: issues.map((issue, index) => ({
+        severity: issue.severity,
+        student: rows[index][0],
+        area: rows[index][1],
+        message: rows[index][4],
+      })),
+    });
+    try {
+      await window.electronAPI.savePdf(html, '생기부_오류점검_요약.pdf');
+    } catch {
+      notifyToast({ type: 'error', title: '한 장 요약을 출력하지 못했습니다.' });
+    }
+  };
+
   const saveCsv = async () => {
     const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안'], ...exportRows()]);
     try {
@@ -314,12 +336,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               학교생활기록부나 나이스 종합일람표를 올리면 누락, 오타, {GUIDELINE_YEAR}학년도 기재요령에 어긋나는 표현을 찾습니다.
             </p>
           </div>
-          <label className="flex items-center gap-2 text-sm whitespace-nowrap text-[#57534E] dark:text-[#C4B8B0]">
-            학교급
-            <select value={level} onChange={e => changeLevel(e.target.value as SchoolLevel)} className={`${selectClass} text-sm`} aria-label="학교급">
-              {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
-            </select>
-          </label>
+
         </header>
 
         <div role="note" className="flex gap-3 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-900 dark:text-emerald-200">
@@ -365,44 +382,44 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           <div
             onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
             onDragLeave={() => setIsDragging(false)}
-            onDrop={e => { e.preventDefault(); setIsDragging(false); addFiles(e.dataTransfer.files); }}
+            onDrop={e => { e.preventDefault(); setIsDragging(false); selectFile(e.dataTransfer.files); }}
             className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors ${isDragging ? 'border-violet-500 bg-violet-50 dark:bg-violet-950/30' : 'border-[#E7E5E4] dark:border-[#2E2822]'}`}
           >
             <FileUp className="w-7 h-7 mx-auto text-violet-500" />
             <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">파일을 끌어다 놓거나</p>
-            <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium">
-              파일 선택
+            <button type="button" onClick={() => fileInputRef.current?.click()} disabled={reading || ai.status === 'running'} className="mt-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium">
+              {file ? '파일 바꾸기' : '파일 하나 선택'}
             </button>
-            <input ref={fileInputRef} type="file" multiple accept={RECORD_FILE_ACCEPT} className="hidden" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
-            <p className="mt-2 text-xs text-[#A8A29E]">PDF · 엑셀(xlsx) · CSV · TXT · HWPX, 최대 10개.</p>
-            <p className="mt-1 text-xs font-semibold text-violet-700 dark:text-violet-300">나이스에서 출력한 PDF로 올리기를 권장합니다. 출력한 쪽 모양 그대로 오류 위치를 표시합니다.</p>
+            <input ref={fileInputRef} type="file" accept={RECORD_FILE_ACCEPT} className="hidden" onChange={e => { if (e.target.files) selectFile(e.target.files); e.target.value = ''; }} />
+            <p className="mt-2 text-xs text-[#A8A29E]">생활기록부와 나이스 종합일람표 모두 한 번에 파일 하나씩 점검합니다.</p>
+            <p className="mt-1 text-xs font-semibold text-violet-700 dark:text-violet-300">PDF 권장 · 엑셀(xlsx), CSV, TXT, HWPX도 지원합니다.</p>
           </div>
-          {files.length > 0 && (
-            <ul className="flex flex-wrap gap-2">
-              {files.map(f => (
-                <li key={`${f.name}-${f.size}`} className="flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-[#F5F2EE] dark:bg-[#2A2420] text-xs text-[#57534E] dark:text-[#C4B8B0]">
-                  <span className="max-w-[14rem] truncate">{f.name}</span>
-                  <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles(prev => prev.filter(p => p !== f))} className="p-0.5 rounded-full hover:bg-black/10"><X className="w-3.5 h-3.5" /></button>
-                </li>
-              ))}
-            </ul>
+          {file && (
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#F5F2EE] py-1 pl-3 pr-1.5 text-xs text-[#57534E] dark:bg-[#2A2420] dark:text-[#C4B8B0]">
+              <span className="truncate">{file.name}</span>
+              <button type="button" aria-label={`${file.name} 빼기`} disabled={reading || ai.status === 'running'}
+                onClick={() => { setFile(null); setError(''); clearResults(); }}
+                className="rounded-full p-0.5 hover:bg-black/10 disabled:opacity-40"><X className="w-3.5 h-3.5" /></button>
+            </div>
           )}
           <details className="group">
             <summary className="cursor-pointer text-sm text-[#57534E] dark:text-[#C4B8B0] select-none">글로 붙여넣기</summary>
+            {file && <p className="mt-2 text-xs text-[#78716C] dark:text-[#9C8F87]">글로 점검하려면 선택한 파일을 빼 주세요.</p>}
             <textarea
               value={pasted}
-              onChange={e => setPasted(e.target.value)}
+              onChange={e => { setPasted(e.target.value); setError(''); if (parsed) clearResults(); }}
+              disabled={!!file || reading || ai.status === 'running'}
               rows={6}
               className={`${inputClass} mt-2 font-mono`}
               placeholder={'학생마다 "번호 이름" 줄을 먼저 쓰고, 영역 이름 다음에 내용을 붙여넣어 주세요.\n예)\n1 홍길동\n행동특성 및 종합의견\n친구의 이야기를 끝까지 듣고 자기 생각을 차분하게 말함.'}
             />
           </details>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={runCheck} disabled={reading} className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-semibold">
+            <button type="button" onClick={runCheck} disabled={reading || ai.status === 'running'} className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-semibold">
               {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
               {reading ? '읽는 중...' : '점검 시작'}
             </button>
-            <button type="button" onClick={clearAll} className={toolButtonClass}><Eraser className="w-3.5 h-3.5" /> 지우기</button>
+            <button type="button" onClick={clearAll} disabled={reading || ai.status === 'running'} className={toolButtonClass}><Eraser className="w-3.5 h-3.5" /> 지우기</button>
           </div>
           {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         </section>
@@ -429,6 +446,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                   {ai.status === 'running' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                   {ai.status === 'running' ? `AI 점검 중 (${ai.done}/${ai.total})` : 'AI 정밀 점검 (선택)'}
                 </button>
+                <button type="button" onClick={() => void printSummary()} className={toolButtonClass}><Printer className="w-3.5 h-3.5" /> 한 장 요약 출력</button>
                 <button type="button" onClick={copyReport} disabled={issues.length === 0} className={toolButtonClass}><ClipboardCopy className="w-3.5 h-3.5" /> 결과 복사</button>
                 <button type="button" onClick={saveCsv} disabled={issues.length === 0} className={toolButtonClass}><Download className="w-3.5 h-3.5" /> CSV 저장</button>
                 <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0] ml-auto">

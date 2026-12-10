@@ -23,7 +23,13 @@ const BYTE_LIMIT_LABELS: Record<RecordKind, string> = {
   sports: '스포츠클럽',
 };
 
-const SettingsScreen: React.FC = () => {
+interface SettingsScreenProps {
+  savedSchoolLevel: SchoolLevel;
+  savedGradeClass: string;
+  onSchoolProfileSaved: (level: SchoolLevel, gradeClass: string) => void;
+}
+
+const SettingsScreen: React.FC<SettingsScreenProps> = ({ savedSchoolLevel, savedGradeClass, onSchoolProfileSaved }) => {
   const { showToast, setApiKeyAvailability, showActivationModal, resetGenerationState, clearStudentData } = useGlobalState();
   const [apiKey, setApiKey] = useState('');
   const [paidApiKey, setPaidApiKey] = useState('');
@@ -33,8 +39,10 @@ const SettingsScreen: React.FC = () => {
   const [modelInfoError, setModelInfoError] = useState('');
   const [teacherName, setTeacherName] = useState('');
   const [institution, setInstitution] = useState('');
-  const [schoolLevel, setSchoolLevel] = useState<string>(SchoolLevel.HIGH);
-  const [gradeClass, setGradeClass] = useState('');
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(savedSchoolLevel);
+  const [gradeClass, setGradeClass] = useState(savedGradeClass);
+  useEffect(() => setSchoolLevel(savedSchoolLevel), [savedSchoolLevel]);
+  useEffect(() => setGradeClass(savedGradeClass), [savedGradeClass]);
   const [studentNames, setStudentNames] = useState('');
   const [studentMaleNames, setStudentMaleNames] = useState('');
   const [studentFemaleNames, setStudentFemaleNames] = useState('');
@@ -66,12 +74,10 @@ const SettingsScreen: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      const [hn, tn, inst, sl, gc, stNames, stMale, stFemale, sd, add, tier, privacyMode, reviewChecklist, cautionTermList, autoBackup, rawByteLimits] = await Promise.all([
+      const [hn, tn, inst, stNames, stMale, stFemale, sd, add, tier, privacyMode, reviewChecklist, cautionTermList, autoBackup, rawByteLimits] = await Promise.all([
         window.electronAPI.hasApiKey(),
         window.electronAPI.getConfig('teacherName'),
         window.electronAPI.getConfig('institution'),
-        window.electronAPI.getConfig('schoolLevel'),
-        window.electronAPI.getConfig('gradeClass'),
         window.electronAPI.getConfig('studentNames'),
         window.electronAPI.getConfig('studentMaleNames'),
         window.electronAPI.getConfig('studentFemaleNames'),
@@ -88,8 +94,6 @@ const SettingsScreen: React.FC = () => {
       setHasKey(hn as boolean);
       setTeacherName(tn as string || '');
       setInstitution(inst as string || '');
-      setSchoolLevel((sl as string) || SchoolLevel.HIGH);
-      setGradeClass(gc as string || '');
       setStudentNames(stNames as string || '');
       setStudentMaleNames(stMale as string || '');
       setStudentFemaleNames(stFemale as string || '');
@@ -211,11 +215,13 @@ const SettingsScreen: React.FC = () => {
   };
 
   const handleSaveSettings = async () => {
+    const savedClass = gradeClass.trim();
     await window.electronAPI.setConfig({
       teacherName,
       institution,
       schoolLevel,
-      gradeClass,
+      gradeClass: savedClass,
+      ...(savedClass ? { onboardingDismissed: true } : {}),
       studentNames,
       studentMaleNames,
       studentFemaleNames,
@@ -223,6 +229,7 @@ const SettingsScreen: React.FC = () => {
       reviewChecklistEnabled,
       cautionTerms,
     });
+    onSchoolProfileSaved(schoolLevel, savedClass);
     window.dispatchEvent(new CustomEvent(REVIEW_CHECKLIST_UPDATED_EVENT, { detail: reviewChecklistEnabled }));
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -716,15 +723,18 @@ const SettingsScreen: React.FC = () => {
 
           <button
             onClick={async () => {
+              const savedClass = gradeClass.trim();
               await window.electronAPI.setConfig({
                 teacherName,
                 institution,
                 schoolLevel,
-                gradeClass,
+                gradeClass: savedClass,
+                ...(savedClass ? { onboardingDismissed: true } : {}),
                 studentNames,
                 studentMaleNames,
                 studentFemaleNames,
               });
+              onSchoolProfileSaved(schoolLevel, savedClass);
               setSaved(true);
               setTimeout(() => setSaved(false), 2500);
             }}
