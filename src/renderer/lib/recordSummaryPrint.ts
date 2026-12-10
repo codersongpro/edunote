@@ -1,10 +1,10 @@
-import { SEVERITY_LABELS } from './recordCheck';
-import type { IssueSeverity } from './recordCheck';
+import { RECORD_ISSUE_LABELS } from './recordCheck';
+import type { RecordIssueGroup } from './recordCheck';
 
 interface SummaryIssue {
   student: string;
   area: string;
-  severity: IssueSeverity;
+  group: RecordIssueGroup;
   message: string;
 }
 
@@ -16,7 +16,7 @@ interface SummaryOptions {
   issues: SummaryIssue[];
 }
 
-const SEVERITIES = ['error', 'warning', 'info'] as const;
+const GROUPS = ['priority', 'review'] as const;
 const ROW_LIMIT = 8;
 
 function printText(text: string, limit: number): string {
@@ -26,7 +26,7 @@ function printText(text: string, limit: number): string {
 }
 
 export function buildRecordSummaryPrint({ schoolLevel, guidelineYear, studentCount, entryCount, issues }: SummaryOptions): string {
-  const grouped = SEVERITIES.map(severity => issues.filter(issue => issue.severity === severity));
+  const grouped = GROUPS.map(group => issues.filter(issue => issue.group === group));
   const shown = grouped.flat().slice(0, ROW_LIMIT);
   const omitted = issues.length - shown.length;
   return `<!doctype html>
@@ -52,12 +52,12 @@ export function buildRecordSummaryPrint({ schoolLevel, guidelineYear, studentCou
 <body>
 <h1>생기부 오류 점검 요약</h1>
 <p>${printText(schoolLevel, 20)} · ${guidelineYear}학년도 기재요령 기준 · 학생 ${studentCount}명 · 점검 항목 ${entryCount}개</p>
-<p>${SEVERITIES.map((severity, index) => `${SEVERITY_LABELS[severity]} ${grouped[index].length}건`).join(' · ')}</p>
+<p>${GROUPS.map((group, index) => `${RECORD_ISSUE_LABELS[group]} ${grouped[index].length}건`).join(' · ')}</p>
 ${shown.length ? `
 <h2>우선 확인할 항목</h2>
 <table>
 <thead><tr><th class="severity">구분</th><th class="target">학생 / 영역</th><th>점검 내용</th></tr></thead>
-<tbody>${shown.map(item => `<tr><td>${SEVERITY_LABELS[item.severity]}</td><td>${printText(item.student, 22)} / ${printText(item.area, 24)}</td><td>${printText(item.message, 105)}</td></tr>`).join('')}</tbody>
+<tbody>${shown.map(item => `<tr><td>${RECORD_ISSUE_LABELS[item.group]}</td><td>${printText(item.student, 22)} / ${printText(item.area, 24)}</td><td>${printText(item.message, 105)}</td></tr>`).join('')}</tbody>
 </table>
 <p class="note">${omitted > 0 ? `여기에 담지 않은 ${omitted}건은 점검 결과 화면에서 확인하세요.` : '세부 내용은 점검 결과 화면에서 확인하세요.'}</p>
 ` : '<p>점검에서 발견한 항목이 없습니다.</p>'}

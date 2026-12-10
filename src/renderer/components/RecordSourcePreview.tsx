@@ -5,7 +5,7 @@ import React from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, FileText, Info, Loader2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { RecordEntry } from '../lib/recordParse';
 import type { RecordIssue } from '../lib/recordCheck';
-import { SEVERITY_LABELS } from '../lib/recordCheck';
+import { isPriorityRecordIssue, RECORD_ISSUE_LABELS, recordIssueGroup } from '../lib/recordCheck';
 import { pdfBoxesForRanges, rangesInSource, wholeEntryRanges } from '../lib/recordSource';
 import type { LineRange, PdfMarkBox, RecordSource } from '../lib/recordSource';
 import { loadPdfjs } from '../lib/recordFileReader';
@@ -30,13 +30,13 @@ interface Props {
   mask: (text: string) => string;
   initialIssueId?: string | null;
   onClose: () => void;
+  onMarkNormal: (issue: RecordIssue) => void;
 }
 
 const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 } as const;
-const BADGE: Record<RecordIssue['severity'], string> = {
-  error: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
-  warning: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
-  info: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
+const BADGE = {
+  priority: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
+  review: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
 };
 
 function buildMarks(sources: RecordSource[], entries: RecordEntry[], issues: RecordIssue[], originalTexts: Map<string, string>): Mark[] {
@@ -134,7 +134,7 @@ function PdfPageView({ doc, pageIndex, info, marks, selectedId, onSelect }: {
           type="button"
           data-mark={mark.issue.id}
           onClick={() => onSelect(mark.issue.id)}
-          aria-label={`${SEVERITY_LABELS[mark.issue.severity]}: ${mark.issue.category}`}
+          aria-label={`${RECORD_ISSUE_LABELS[recordIssueGroup(mark.issue)]}: ${mark.issue.category}`}
           className={`absolute ${markClass(mark, selectedId === mark.issue.id)}`}
           style={{ left: `${box.left * 100}%`, top: `${box.top * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }}
         />
@@ -227,9 +227,9 @@ function TextView({ source, marks, selectedId, onSelect, zoom }: { source: Recor
   );
 }
 
-const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, originalTexts, label, mask, initialIssueId, onClose }) => {
+const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, originalTexts, label, mask, initialIssueId, onClose, onMarkNormal }) => {
   const marks = React.useMemo(() => buildMarks(sources, entries, issues, originalTexts), [sources, entries, issues, originalTexts]);
-  const [selectedId, setSelectedId] = React.useState<string | null>(initialIssueId && marks.some(m => m.issue.id === initialIssueId) ? initialIssueId : marks[0]?.issue.id ?? null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(initialIssueId && marks.some(m => m.issue.id === initialIssueId) ? initialIssueId : (marks.find(m => isPriorityRecordIssue(m.issue)) ?? marks[0])?.issue.id ?? null);
   const selected = marks.find(m => m.issue.id === selectedId) ?? null;
   const [sourceId, setSourceId] = React.useState<string>(selected?.source.id ?? sources[0]?.id ?? '');
   const [detailOpen, setDetailOpen] = React.useState(!!initialIssueId);
@@ -274,8 +274,19 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
   }, [move, onClose, detailOpen]);
 
   const group = selected ? overlapping(marks, selected) : [];
-  const counts = { error: 0, warning: 0, info: 0 };
-  for (const m of marks) counts[m.issue.severity]++;
+  const priorityCount = marks.filter(m => isPriorityRecordIssue(m.issue)).length;
+
+  const markNormal = (issue: RecordIssue) => {
+    if (issue.id === selectedId) {
+      const next = marks[index + 1] ?? marks[index - 1];
+      if (next) select(next.issue.id);
+      else {
+        setSelectedId(null);
+        setDetailOpen(false);
+      }
+    }
+    onMarkNormal(issue);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="record-source-title">
@@ -301,7 +312,7 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
           </div>
           <button type="button" aria-label="닫기" onClick={onClose} className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"><X className="w-4 h-4" /></button>
           <p className="basis-full text-[11px] text-[#78716C] dark:text-[#9C8F87]">
-            붉은 표시를 누르면 자세한 내용이 나옵니다. 고쳐야 함 {counts.error} · 확인 필요 {counts.warning} · 참고 {counts.info}. 원문은 이 기기에서만 그리며 저장하지 않습니다. 원문 속 이름은 가리지 않으니 화면 공유에 주의해 주세요.
+            붉은 표시를 누르면 자세한 내용이 나옵니다. 누락·오탈자 {priorityCount} · 확인 필요 {marks.length - priorityCount}. 원문은 이 기기에서만 그리며 저장하지 않습니다. 원문 속 이름은 가리지 않으니 화면 공유에 주의해 주세요.
           </p>
         </header>
 
@@ -329,7 +340,7 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
                     <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${i.severity === 'error' ? 'text-red-600' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
                     <div className="min-w-0 flex-1 text-sm">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${BADGE[i.severity]}`}>{SEVERITY_LABELS[i.severity]}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${BADGE[recordIssueGroup(i)]}`}>{RECORD_ISSUE_LABELS[recordIssueGroup(i)]}</span>
                         <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}</span>
                       </div>
                       <p className="mt-1 leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{mask(i.message)}</p>
@@ -341,6 +352,8 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
                       )}
                       {m.whole && <p className="mt-1 text-[11px] text-[#A8A29E]">{m.edited ? '화면에서 고친 글이라 원문의 해당 영역 전체를 표시했습니다.' : '영역 전체에 대한 알림이라 해당 영역 전체를 표시했습니다.'}</p>}
                     </div>
+                    <button type="button" onClick={() => markNormal(i)} title="정상으로 표시하고 결과에서 숨기기"
+                      className="self-start text-xs px-2 py-1 rounded-md border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40">정상</button>
                   </li>
                 );
               })}

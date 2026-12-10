@@ -16,14 +16,15 @@ import { copyPlainTextToClipboard } from '../lib/clipboard';
 import { toCsv } from '../lib/csv';
 import { describeGenerationError } from '../lib/generationErrors';
 import { getRosterGenerationExtras } from '../lib/generationSafety';
-import { makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
+import { givenNameInRecord, makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
 import type { ParsedRecords, RecordEntry } from '../lib/recordParse';
 import { parseTextWithSource, readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
+import { rangesInSource, wholeEntryRanges } from '../lib/recordSource';
 import RecordSourcePreview from './RecordSourcePreview';
 import {
-  applyIssueFixes, checkRecords, ISSUE_CATEGORIES, SEVERITY_LABELS, summarizeIssues,
+  applyIssueFixes, checkRecords, isPriorityRecordIssue, ISSUE_CATEGORIES, RECORD_ISSUE_LABELS, recordIssueGroup, recordIssueKey,
 } from '../lib/recordCheck';
-import type { IssueSeverity, RecordIssue } from '../lib/recordCheck';
+import type { IssueSeverity, RecordIssue, RecordIssueGroup } from '../lib/recordCheck';
 import { buildAiPayload, formatChunkForPrompt } from '../lib/recordAiPayload';
 import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
 import { buildRecordSummaryPrint } from '../lib/recordSummaryPrint';
@@ -34,10 +35,9 @@ const toolButtonClass = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg border
 const selectClass = 'px-3 py-1.5 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
 const cardClass = 'rounded-xl border border-[#EDE8E1] dark:border-[#2E2822] bg-white dark:bg-[#1C1714]';
 
-const SEVERITY_STYLE: Record<IssueSeverity, { badge: string; mark: string; icon: React.ElementType }> = {
-  error: { badge: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', mark: 'bg-red-200/80 dark:bg-red-800/60', icon: AlertTriangle },
-  warning: { badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300', mark: 'bg-amber-200/80 dark:bg-amber-800/60', icon: AlertTriangle },
-  info: { badge: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300', mark: 'bg-sky-200/70 dark:bg-sky-800/50', icon: Info },
+const ISSUE_STYLE = {
+  priority: { badge: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', mark: 'bg-red-200/80 dark:bg-red-800/60' },
+  review: { badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300', mark: 'bg-amber-200/80 dark:bg-amber-800/60' },
 };
 
 // 문제 위치를 형광펜처럼 칠한 본문. 겹치는 구간은 더 심각한 문제의 색을 쓴다.
@@ -52,7 +52,7 @@ function HighlightedText({ text, issues, activeId }: { text: string; issues: Rec
     if (s.start! < pos) continue;
     if (s.start! > pos) parts.push(text.slice(pos, s.start));
     parts.push(
-      <mark key={s.id} className={`${SEVERITY_STYLE[s.severity].mark} rounded px-0.5 text-inherit ${activeId === s.id ? 'ring-2 ring-violet-500' : ''}`} title={s.message}>
+      <mark key={s.id} className={`${ISSUE_STYLE[recordIssueGroup(s)].mark} rounded px-0.5 text-inherit ${activeId === s.id ? 'ring-2 ring-violet-500' : ''}`} title={s.message}>
         {text.slice(s.start, s.end)}
       </mark>,
     );
@@ -86,7 +86,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const [teacherName, setTeacherName] = React.useState('');
 
   const [hideNames, setHideNames] = React.useState(true);
-  const [severityFilter, setSeverityFilter] = React.useState<Record<IssueSeverity, boolean>>({ error: true, warning: true, info: false });
+  const [groupFilter, setGroupFilter] = React.useState<RecordIssueGroup | ''>('');
+  const [normalIssues, setNormalIssues] = React.useState<Set<string>>(() => new Set());
   const [categoryFilter, setCategoryFilter] = React.useState('');
   const [studentFilter, setStudentFilter] = React.useState('');
   const [search, setSearch] = React.useState('');
@@ -111,7 +112,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   }, []);
 
   const ruleIssues = React.useMemo(() => checkRecords(entries, { level, rosterNames }), [entries, level, rosterNames]);
-  const issues = React.useMemo(() => [...ruleIssues, ...aiIssues], [ruleIssues, aiIssues]);
+  const allIssues = React.useMemo(() => [...ruleIssues, ...aiIssues], [ruleIssues, aiIssues]);
+  const issues = React.useMemo(() => allIssues
+    .filter(i => !normalIssues.has(recordIssueKey(i)))
+    .sort((a, b) => Number(isPriorityRecordIssue(b)) - Number(isPriorityRecordIssue(a))), [allIssues, normalIssues]);
   const issuesByEntry = React.useMemo(() => {
     const map = new Map<string, RecordIssue[]>();
     for (const i of issues) map.set(i.entryId, [...(map.get(i.entryId) ?? []), i]);
@@ -119,7 +123,14 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   }, [issues]);
   const label = React.useMemo(() => makeStudentLabeler(entries, hideNames), [entries, hideNames]);
   const students = React.useMemo(() => Array.from(new Set(entries.map(e => e.student))), [entries]);
-  const summary = summarizeIssues(issues);
+  const priorityCount = issues.filter(isPriorityRecordIssue).length;
+  const reviewCount = issues.length - priorityCount;
+  const normalCount = allIssues.length - issues.length;
+
+  const markNormal = (issue: RecordIssue) => {
+    setNormalIssues(prev => new Set(prev).add(recordIssueKey(issue)));
+    setActiveIssue(prev => prev === issue.id ? null : prev);
+  };
 
   const clearResults = () => {
     setParsed(null);
@@ -128,6 +139,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     setPreviewIssue(undefined);
     setActiveIssue(null);
     setStudentFilter('');
+    setNormalIssues(new Set());
+    setGroupFilter('');
     setAiIssues([]);
     setAiConsent(false);
     setAiOpen(false);
@@ -192,9 +205,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   const applyFixes = (entry: RecordEntry, only?: RecordIssue) => {
-    const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && !i.fromAi);
-    const aiTargets = only ? [] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && i.fromAi);
-    const text = applyIssueFixes(entry.text, [...targets, ...aiTargets]);
+    const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && isPriorityRecordIssue(i));
+    const text = applyIssueFixes(entry.text, targets);
     if (text === entry.text) return;
     const next = entries.map(e => (e.id === entry.id ? { ...e, text } : e));
     setEntries(next);
@@ -262,17 +274,42 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   // ─── 내보내기 (기본: 이름 가림) ───
+  const sourcePages = (entry: RecordEntry, issue: RecordIssue): string => {
+    const source = parsed?.sources?.find(item => item.id === entry.sourceId);
+    if (!source || source.kind !== 'pdf') return '';
+    const ranges = issue.start !== undefined && issue.end !== undefined
+      ? rangesInSource(entry, issue.start, issue.end)
+      : wholeEntryRanges(entry, source.lines);
+    const pages = [...new Set(ranges.map(range => source.lines[range.line]?.page).filter(page => page !== undefined))];
+    return pages.map(page => `${page + 1}쪽`).join(', ');
+  };
+  const basis = (issue: RecordIssue, entry: RecordEntry) => {
+    const guide = `${GUIDELINE_YEAR}학년도 ${level} 기재요령`;
+    if (issue.fromAi) return 'AI 문맥 검토 · 교사 확인 필요';
+    if (issue.category === '기재 금지' && issue.severity === 'error') return `${guide} 18–19쪽 · 작성 시 유의사항`;
+    if (issue.category === '학적·출결') {
+      const page = entry.structured === 'enrollment' ? 32
+        : level === SchoolLevel.ELEMENTARY ? 48 : level === SchoolLevel.MIDDLE ? 49 : 47;
+      return `${guide} ${page}쪽부터 · 원자료 확인`;
+    }
+    if (issue.category === '교육과정' || issue.category === '표현 적절성' || issue.category === '과장 표현') return '문맥·관찰 근거 확인 필요';
+    return '로컬 점검 규칙';
+  };
+  const confidence = (issue: RecordIssue) => issue.fromAi || issue.severity === 'warning' ? '검토 필요'
+    : issue.category === '학적·출결' && issue.severity === 'error' ? '데이터 검증'
+    : '규칙 일치';
+
   const exportRows = () => {
     const byId = new Map(entries.map(e => [e.id, e]));
     return issues.map(i => {
       const e = byId.get(i.entryId)!;
       const excerpt = i.start !== undefined && i.end !== undefined ? e.text.slice(i.start, i.end) : '';
       const hide = (t: string) => (hideNames ? maskNames(t, students) : t);
-      return [label(e), e.area, SEVERITY_LABELS[i.severity], i.category, hide(i.message), hide(excerpt), hide(i.replacement ?? '')];
+      return [label(e), e.area, RECORD_ISSUE_LABELS[recordIssueGroup(i)], i.category, hide(i.message), hide(excerpt), hide(i.replacement ?? ''), e.number, e.grade?.toString() ?? '', sourcePages(e, i), basis(i, e), confidence(i)];
     });
   };
   const copyReport = async () => {
-    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `고쳐야 함 ${summary.error} · 확인 필요 ${summary.warning} · 참고 ${summary.info}`, ''];
+    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `누락·오탈자 ${priorityCount} · 확인 필요 ${reviewCount}`, ''];
     for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
     if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
   };
@@ -284,7 +321,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
       studentCount: students.length,
       entryCount: entries.length,
       issues: issues.map((issue, index) => ({
-        severity: issue.severity,
+        group: recordIssueGroup(issue),
         student: rows[index][0],
         area: rows[index][1],
         message: rows[index][4],
@@ -298,7 +335,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   };
 
   const saveCsv = async () => {
-    const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안'], ...exportRows()]);
+    const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안', '학생 번호', '학년', 'PDF 쪽', '판단 근거', '판정 방식'], ...exportRows()]);
     try {
       const saved = await window.electronAPI.saveCsv(csv, `생기부_오류점검_${new Date().toISOString().slice(0, 10)}.csv`);
       if (saved) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 CSV로 저장했습니다.' : 'CSV로 저장했습니다(학생 이름 포함).' });
@@ -310,14 +347,20 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   // ─── 걸러 보기 ───
   const q = search.trim();
   const visibleIssues = (entry: RecordEntry) => (issuesByEntry.get(entry.id) ?? []).filter(i =>
-    severityFilter[i.severity] && (!categoryFilter || i.category === categoryFilter) && (!q || i.message.includes(q)));
+    (!groupFilter || groupFilter === recordIssueGroup(i)) && (!categoryFilter || i.category === categoryFilter) && (!q || i.message.includes(q)));
   const visibleEntries = entries.filter(e =>
     (!studentFilter || e.student === studentFilter)
     && (!q || e.text.includes(q) || e.area.includes(q) || visibleIssues(e).length > 0)
     && (!onlyWithIssues || visibleIssues(e).length > 0));
+  const priorityEntries = new Set(visibleEntries.filter(e => visibleIssues(e).some(isPriorityRecordIssue)).map(e => e.id));
   const groups = students
-    .map(student => ({ student, list: visibleEntries.filter(e => e.student === student) }))
-    .filter(g => g.list.length > 0);
+    .map(student => ({
+      student,
+      list: visibleEntries.filter(e => e.student === student)
+        .sort((a, b) => Number(priorityEntries.has(b.id)) - Number(priorityEntries.has(a.id))),
+    }))
+    .filter(g => g.list.length > 0)
+    .sort((a, b) => Number(priorityEntries.has(b.list[0].id)) - Number(priorityEntries.has(a.list[0].id)));
   const studentCount = students.filter(s => s !== UNKNOWN_STUDENT).length;
   const hasSource = (parsed?.sources?.length ?? 0) > 0;
   const canPreview = (entry: RecordEntry) => hasSource && !!entry.sourceId;
@@ -333,7 +376,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               <ScanSearch className="w-5 h-5 text-violet-600" /> 생기부 오류 점검
             </h1>
             <p className="mt-1 text-sm text-[#78716C] dark:text-[#9C8F87]">
-              학교생활기록부나 나이스 종합일람표를 올리면 누락, 오타, {GUIDELINE_YEAR}학년도 기재요령에 어긋나는 표현을 찾습니다.
+              학교생활기록부나 나이스 종합일람표의 내용 누락과 오탈자를 먼저 찾고, 그 밖의 항목은 확인 필요로 표시합니다.
             </p>
           </div>
 
@@ -427,11 +470,15 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
         {parsed && (
           <>
             <section className={`${cardClass} p-4 space-y-3`}>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" aria-live="polite">
                 <Stat label="학생 / 항목" value={`${studentCount}명 / ${entries.length}개`} />
-                <Stat label="고쳐야 함" value={summary.error} tone="error" />
-                <Stat label="확인 필요" value={summary.warning} tone="warning" />
-                <Stat label="참고" value={summary.info} tone="info" />
+                <Stat label={RECORD_ISSUE_LABELS.priority} value={priorityCount} tone="error" />
+                <Stat label={RECORD_ISSUE_LABELS.review} value={reviewCount} tone="warning" />
+                <Stat label="정상 처리" value={normalCount} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs text-[#78716C] dark:text-[#9C8F87]">읽어 낸 내용에서 누락과 오탈자 후보를 찾습니다. 빈 칸은 작성 시점과 이수 여부를 원문과 대조해 주세요.</p>
+                {normalCount > 0 && <button type="button" onClick={() => setNormalIssues(new Set())} className={toolButtonClass}>다시 표시</button>}
               </div>
               {(parsed.excludedFields ?? 0) > 0 && (
                 <p className="flex gap-1.5 text-xs text-emerald-700 dark:text-emerald-300"><ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />인적사항과 머리말·꼬리말(학교명·출력일·반·번호·성명·출력자·IP 주소) {parsed.excludedFields}줄은 기록이 아니므로 점검하지 않고 AI로도 보내지 않습니다.</p>
@@ -459,12 +506,11 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
             </section>
 
             <section className={`${cardClass} p-3 flex flex-wrap items-center gap-2`}>
-              {(['error', 'warning', 'info'] as IssueSeverity[]).map(s => (
-                <button key={s} type="button" aria-pressed={severityFilter[s]} onClick={() => setSeverityFilter(prev => ({ ...prev, [s]: !prev[s] }))}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium border ${severityFilter[s] ? `${SEVERITY_STYLE[s].badge} border-transparent` : 'border-[#E7E5E4] dark:border-[#2E2822] text-[#A8A29E]'}`}>
-                  {SEVERITY_LABELS[s]} {summary[s]}
-                </button>
-              ))}
+              <select value={groupFilter} onChange={e => setGroupFilter(e.target.value as RecordIssueGroup | '')} className={`${selectClass} py-1 text-xs`} aria-label="점검 구분">
+                <option value="">모든 점검 결과</option>
+                <option value="priority">{RECORD_ISSUE_LABELS.priority}</option>
+                <option value="review">{RECORD_ISSUE_LABELS.review}</option>
+              </select>
               <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className={`${selectClass} py-1 text-xs`} aria-label="분류">
                 <option value="">모든 분류</option>
                 {ISSUE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -488,7 +534,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
             {groups.length === 0 ? (
               <div className={`${cardClass} p-8 text-center`}>
                 <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-500" />
-                <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">{issues.length === 0 ? '규칙 점검에서 찾은 문제가 없습니다.' : '지금 조건에 맞는 항목이 없습니다. 걸러 보기 조건을 바꿔 보세요.'}</p>
+                <p className="mt-2 text-sm text-[#57534E] dark:text-[#C4B8B0]">{issues.length === 0 ? '표시할 점검 결과가 없습니다.' : '지금 조건에 맞는 항목이 없습니다. 걸러 보기 조건을 바꿔 보세요.'}</p>
               </div>
             ) : groups.map(({ student, list }) => (
               <section key={student} className={`${cardClass} overflow-hidden`}>
@@ -496,7 +542,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <div className="divide-y divide-[#EDE8E1] dark:divide-[#2E2822]">
                   {list.map(entry => {
                     const shown = visibleIssues(entry);
-                    const fixable = (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined);
+                    const fixable = (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && isPriorityRecordIssue(i));
                     return (
                       <article key={entry.id} className="p-4 grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                         <div className="min-w-0 space-y-2">
@@ -514,16 +560,17 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                         <ul className="space-y-1.5 min-w-0">
                           {shown.length === 0 && <li className="text-xs text-[#A8A29E]">표시할 문제가 없습니다.</li>}
                           {shown.map(i => {
-                            const Icon = SEVERITY_STYLE[i.severity].icon;
+                            const group = recordIssueGroup(i);
                             return (
                               <li key={i.id} onMouseEnter={() => setActiveIssue(i.id)} onMouseLeave={() => setActiveIssue(null)} className="flex gap-2 rounded-lg p-2 bg-[#FAF9F7] dark:bg-[#171210]">
-                                <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${i.severity === 'error' ? 'text-red-500' : i.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'}`} />
+                                <AlertTriangle aria-hidden="true" className={`w-4 h-4 shrink-0 mt-0.5 ${group === 'priority' ? 'text-red-500' : 'text-amber-500'}`} />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${SEVERITY_STYLE[i.severity].badge}`}>{SEVERITY_LABELS[i.severity]}</span>
-                                    <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}</span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${ISSUE_STYLE[group].badge}`}>{RECORD_ISSUE_LABELS[group]}</span>
+                                    <span className="text-[11px] text-[#78716C] dark:text-[#9C8F87]">{i.category}{sourcePages(entry, i) ? ` · ${sourcePages(entry, i)}` : ''}</span>
                                   </div>
                                   <p className="mt-0.5 text-xs leading-relaxed text-[#1C1917] dark:text-[#F0EBE6] break-words">{hideNames ? maskNames(i.message, students) : i.message}</p>
+                                  <p className="mt-0.5 text-[11px] text-[#78716C] dark:text-[#9C8F87]">{basis(i, entry)} · {confidence(i)}</p>
                                 </div>
                                 <div className="self-start flex flex-col gap-1">
                                   {canPreview(entry) && (
@@ -532,6 +579,8 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                                       <FileText className="w-3 h-3" /> 원문
                                     </button>
                                   )}
+                                  <button type="button" onClick={() => markNormal(i)} title="정상으로 표시하고 결과에서 숨기기"
+                                    className="text-[11px] px-2 py-1 rounded-md border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap">정상</button>
                                   {i.replacement !== undefined && (
                                     <button type="button" onClick={() => applyFixes(entry, i)} className="text-[11px] px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap">적용</button>
                                   )}
@@ -560,6 +609,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           label={label}
           mask={maskText}
           initialIssueId={previewIssue}
+          onMarkNormal={markNormal}
           onClose={() => setPreviewIssue(undefined)}
         />
       )}
@@ -621,7 +671,12 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
 
 // 이름 가리기를 켰을 때 문제 설명 속 다른 학생 이름도 가린다.
 function maskNames(message: string, students: string[]): string {
-  return students.filter(s => s !== UNKNOWN_STUDENT && s.length >= 2).reduce((m, s) => m.split(s).join('○○○'), message);
+  return students.filter(s => s !== UNKNOWN_STUDENT && s.length >= 2).reduce((out, name) => {
+    const masked = out.split(name).join('○○○');
+    const alias = givenNameInRecord(name);
+    if (!alias) return masked;
+    return masked === name.slice(1) ? '○○' : masked.replace(alias, '○○');
+  }, message);
 }
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: IssueSeverity }) {
