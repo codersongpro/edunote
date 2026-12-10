@@ -16,16 +16,16 @@ import { copyPlainTextToClipboard } from '../lib/clipboard';
 import { toCsv } from '../lib/csv';
 import { describeGenerationError } from '../lib/generationErrors';
 import { getRosterGenerationExtras } from '../lib/generationSafety';
-import { givenNameInRecord, makeStudentLabeler, UNKNOWN_STUDENT } from '../lib/recordParse';
+import { givenNameInRecord, makeStudentLabeler, recordStudentKey, UNKNOWN_STUDENT } from '../lib/recordParse';
 import type { ParsedRecords, RecordEntry } from '../lib/recordParse';
 import { parseTextWithSource, readRecordFile, RECORD_FILE_ACCEPT, RecordFileError } from '../lib/recordFileReader';
 import { rangesInSource, wholeEntryRanges } from '../lib/recordSource';
 import RecordSourcePreview from './RecordSourcePreview';
 import {
-  applyIssueFixes, checkRecords, isPriorityRecordIssue, ISSUE_CATEGORIES, RECORD_ISSUE_LABELS, recordIssueGroup, recordIssueKey,
+  applyRecordEntryFixes, checkRecords, isPriorityRecordIssue, ISSUE_CATEGORIES, RECORD_ISSUE_LABELS, recordIssueGroup, recordIssueKey,
 } from '../lib/recordCheck';
 import type { IssueSeverity, RecordIssue, RecordIssueGroup } from '../lib/recordCheck';
-import { buildAiPayload, formatChunkForPrompt } from '../lib/recordAiPayload';
+import { buildAiPayload, findRecordAiSuggestionStart, formatChunkForPrompt } from '../lib/recordAiPayload';
 import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
 import { buildRecordSummaryPrint } from '../lib/recordSummaryPrint';
 import { reviewRecordChunk } from '../services/geminiService';
@@ -70,9 +70,16 @@ interface AiState {
   model: string;
 }
 
-const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel }) => {
-  const { startGeneration, updateProgress, endGeneration, isCancelRequested, callWithAbort } = useGenerationTracker(AppMode.RECORD_CHECK);
+const RecordCheckScreen: React.FC<{
+  schoolLevel: SchoolLevel;
+  mode?: AppMode.RECORD_CHECK | AppMode.RECORD_REGISTER_CHECK;
+}> = ({ schoolLevel, mode = AppMode.RECORD_CHECK }) => {
+  const { startGeneration, updateProgress, endGeneration, isCancelRequested, callWithAbort } = useGenerationTracker(mode);
   const level = schoolLevel;
+  const isRegister = mode === AppMode.RECORD_REGISTER_CHECK;
+  const documentName = isRegister ? '나이스 종합일람표' : '학교생활기록부';
+  const title = isRegister ? '종합일람표 점검' : '생기부 오류 점검';
+  const exportName = isRegister ? '종합일람표_점검' : '생기부_오류점검';
 
   const [file, setFile] = React.useState<File | null>(null);
   const [pasted, setPasted] = React.useState('');
@@ -123,6 +130,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   }, [issues]);
   const label = React.useMemo(() => makeStudentLabeler(entries, hideNames), [entries, hideNames]);
   const students = React.useMemo(() => Array.from(new Set(entries.map(e => e.student))), [entries]);
+  const studentEntries = React.useMemo(() => new Map(entries.map(e => [recordStudentKey(e), e])), [entries]);
   const priorityCount = issues.filter(isPriorityRecordIssue).length;
   const reviewCount = issues.length - priorityCount;
   const normalCount = allIssues.length - issues.length;
@@ -150,7 +158,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const selectFile = (list: FileList) => {
     if (reading || ai.status === 'running' || list.length === 0) return;
     if (list.length > 1) {
-      setError('생활기록부와 나이스 종합일람표는 한 번에 파일 하나만 올려 주세요.');
+      setError(`${documentName}는 한 번에 파일 하나만 올려 주세요.`);
       return;
     }
     const next = list[0];
@@ -206,9 +214,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
 
   const applyFixes = (entry: RecordEntry, only?: RecordIssue) => {
     const targets = only ? [only] : (issuesByEntry.get(entry.id) ?? []).filter(i => i.replacement !== undefined && isPriorityRecordIssue(i));
-    const text = applyIssueFixes(entry.text, targets);
-    if (text === entry.text) return;
-    const next = entries.map(e => (e.id === entry.id ? { ...e, text } : e));
+    const updated = applyRecordEntryFixes(entry, targets);
+    if (updated.text === entry.text) return;
+    const next = entries.map(e => (e.id === entry.id ? { ...e, ...updated } : e));
     setEntries(next);
     // 글이 바뀌면 그 항목의 AI 제안 위치가 어긋나므로 지운다.
     setAiIssues(prev => prev.filter(i => i.entryId !== entry.id));
@@ -244,8 +252,9 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
           const entry = entries.find(e => e.id === chunk.entryIds[s.idx]);
           if (!entry) continue;
           const before = payload.restore(s.before);
-          const start = before ? entry.text.indexOf(before) : -1;
           const after = s.after !== undefined ? payload.restore(s.after) : undefined;
+          const start = findRecordAiSuggestionStart(entry, before, after);
+          if (start === null) continue;
           found.push({
             id: `ai-${c}-${found.length}`,
             entryId: entry.id,
@@ -309,16 +318,17 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
     });
   };
   const copyReport = async () => {
-    const lines = [`생기부 오류 점검 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `누락·오탈자 ${priorityCount} · 확인 필요 ${reviewCount}`, ''];
+    const lines = [`${title} 결과 (${GUIDELINE_YEAR}학년도 기재요령 기준, ${level})`, `누락·오탈자 ${priorityCount} · 확인 필요 ${reviewCount}`, ''];
     for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
     if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
   };
   const printSummary = async () => {
     const rows = exportRows();
     const html = buildRecordSummaryPrint({
+      title: `${title} 요약`,
       schoolLevel: level,
       guidelineYear: GUIDELINE_YEAR,
-      studentCount: students.length,
+      studentCount: studentEntries.size,
       entryCount: entries.length,
       issues: issues.map((issue, index) => ({
         group: recordIssueGroup(issue),
@@ -328,7 +338,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
       })),
     });
     try {
-      await window.electronAPI.savePdf(html, '생기부_오류점검_요약.pdf');
+      await window.electronAPI.savePdf(html, `${exportName}_요약.pdf`);
     } catch {
       notifyToast({ type: 'error', title: '한 장 요약을 출력하지 못했습니다.' });
     }
@@ -337,7 +347,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const saveCsv = async () => {
     const csv = toCsv([['학생', '영역', '구분', '분류', '내용', '해당 글자', '고침 제안', '학생 번호', '학년', 'PDF 쪽', '판단 근거', '판정 방식'], ...exportRows()]);
     try {
-      const saved = await window.electronAPI.saveCsv(csv, `생기부_오류점검_${new Date().toISOString().slice(0, 10)}.csv`);
+      const saved = await window.electronAPI.saveCsv(csv, `${exportName}_${new Date().toISOString().slice(0, 10)}.csv`);
       if (saved) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 CSV로 저장했습니다.' : 'CSV로 저장했습니다(학생 이름 포함).' });
     } catch {
       notifyToast({ type: 'error', title: 'CSV를 저장하지 못했습니다.' });
@@ -349,22 +359,22 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
   const visibleIssues = (entry: RecordEntry) => (issuesByEntry.get(entry.id) ?? []).filter(i =>
     (!groupFilter || groupFilter === recordIssueGroup(i)) && (!categoryFilter || i.category === categoryFilter) && (!q || i.message.includes(q)));
   const visibleEntries = entries.filter(e =>
-    (!studentFilter || e.student === studentFilter)
+    (!studentFilter || recordStudentKey(e) === studentFilter)
     && (!q || e.text.includes(q) || e.area.includes(q) || visibleIssues(e).length > 0)
     && (!onlyWithIssues || visibleIssues(e).length > 0));
   const priorityEntries = new Set(visibleEntries.filter(e => visibleIssues(e).some(isPriorityRecordIssue)).map(e => e.id));
-  const groups = students
+  const groups = [...studentEntries.keys()]
     .map(student => ({
       student,
-      list: visibleEntries.filter(e => e.student === student)
+      list: visibleEntries.filter(e => recordStudentKey(e) === student)
         .sort((a, b) => Number(priorityEntries.has(b.id)) - Number(priorityEntries.has(a.id))),
     }))
     .filter(g => g.list.length > 0)
     .sort((a, b) => Number(priorityEntries.has(b.list[0].id)) - Number(priorityEntries.has(a.list[0].id)));
-  const studentCount = students.filter(s => s !== UNKNOWN_STUDENT).length;
+  const studentCount = [...studentEntries.values()].filter(e => e.student !== UNKNOWN_STUDENT).length;
   const hasSource = (parsed?.sources?.length ?? 0) > 0;
   const canPreview = (entry: RecordEntry) => hasSource && !!entry.sourceId;
-  const previewIssues = entries.filter(e => !studentFilter || e.student === studentFilter).flatMap(visibleIssues);
+  const previewIssues = entries.filter(e => !studentFilter || recordStudentKey(e) === studentFilter).flatMap(visibleIssues);
   const maskText = (t: string) => (hideNames ? maskNames(t, students) : t);
 
   return (
@@ -373,10 +383,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-lg sm:text-xl font-bold text-[#1C1917] dark:text-[#F0EBE6]">
-              <ScanSearch className="w-5 h-5 text-violet-600" /> 생기부 오류 점검
+              <ScanSearch className="w-5 h-5 text-violet-600" /> {title}
             </h1>
             <p className="mt-1 text-sm text-[#78716C] dark:text-[#9C8F87]">
-              학교생활기록부나 나이스 종합일람표의 내용 누락과 오탈자를 먼저 찾고, 그 밖의 항목은 확인 필요로 표시합니다.
+              {isRegister ? '나이스 종합일람표에서 학생별로 내용 누락과 오탈자를 찾습니다.' : '학교생활기록부의 내용 누락과 오탈자를 먼저 찾고, 그 밖의 항목은 확인 필요로 표시합니다.'}
             </p>
           </div>
 
@@ -404,7 +414,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
                 <li>빈 칸, 끝맺지 않은 문장, 짝이 맞지 않는 따옴표·괄호</li>
                 <li>같은 낱말·조사 반복, 쉼표 뒤 띄어쓰기</li>
                 <li>기재 금지어(교외 수상·등수·부모 직업 등)와 글자 수(바이트) 초과</li>
-                <li>다른 학생과 같거나 비슷한 문장</li>
+                <li>{isRegister ? '다른 학생 대부분에게 있고 이 학생의 표에서 빠진 기록 영역' : '다른 학생과 같거나 비슷한 문장'}</li>
               </ul>
             </div>
             <div>
@@ -434,8 +444,10 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               {file ? '파일 바꾸기' : '파일 하나 선택'}
             </button>
             <input ref={fileInputRef} type="file" accept={RECORD_FILE_ACCEPT} className="hidden" onChange={e => { if (e.target.files) selectFile(e.target.files); e.target.value = ''; }} />
-            <p className="mt-2 text-xs text-[#A8A29E]">생활기록부와 나이스 종합일람표 모두 한 번에 파일 하나씩 점검합니다.</p>
-            <p className="mt-1 text-xs font-semibold text-violet-700 dark:text-violet-300">PDF 권장 · 엑셀(xlsx), CSV, TXT, HWPX도 지원합니다.</p>
+            <p className="mt-2 text-xs text-[#A8A29E]">{documentName}는 한 번에 파일 하나씩 점검합니다.</p>
+            <p className="mt-1 text-xs font-semibold text-violet-700 dark:text-violet-300">
+              {isRegister ? '엑셀(xlsx) 권장 · CSV, PDF, TXT, HWPX도 지원합니다.' : 'PDF 권장 · 엑셀(xlsx), CSV, TXT, HWPX도 지원합니다.'}
+            </p>
           </div>
           {file && (
             <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#F5F2EE] py-1 pl-3 pr-1.5 text-xs text-[#57534E] dark:bg-[#2A2420] dark:text-[#C4B8B0]">
@@ -517,7 +529,7 @@ const RecordCheckScreen: React.FC<{ schoolLevel: SchoolLevel }> = ({ schoolLevel
               </select>
               <select value={studentFilter} onChange={e => setStudentFilter(e.target.value)} className={`${selectClass} py-1 text-xs max-w-[10rem]`} aria-label="학생">
                 <option value="">모든 학생</option>
-                {students.map(s => { const first = entries.find(e => e.student === s)!; return <option key={s} value={s}>{label(first)}</option>; })}
+                {[...studentEntries].map(([key, entry]) => <option key={key} value={key}>{label(entry)}</option>)}
               </select>
               <input value={search} onChange={e => setSearch(e.target.value)} placeholder="찾기" className={`${inputClass} py-1 text-xs flex-1 min-w-[8rem]`} aria-label="결과에서 찾기" />
               {hasSource && (

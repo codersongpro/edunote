@@ -38,6 +38,7 @@ const NAVIGATION_SECTION_MODES: Readonly<Record<NavigationSection, readonly AppM
     AppMode.RECORD_CHATBOT,
     AppMode.STUDENT_RECORD_GROUP,
     AppMode.RECORD_CHECK,
+    AppMode.RECORD_REGISTER_CHECK,
     ...STUDENT_RECORD_GROUP_MODES,
     ...TEACHER_RECORD_GROUP_MODES,
   ],

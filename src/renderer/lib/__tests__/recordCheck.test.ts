@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SchoolLevel } from '../../types';
 import { applyIssueFixes, checkRecords, recordIssueGroup, recordIssueKey, similarity } from '../recordCheck';
 import type { RecordIssue } from '../recordCheck';
-import { classifyArea, makeStudentLabeler, parseCsv, parseRecordTable, parseRecordText } from '../recordParse';
+import { classifyArea, makeStudentLabeler, parseCsv, parseRecordTable, parseRecordText, recordStudentKey } from '../recordParse';
 import type { RecordEntry } from '../recordParse';
 
 let n = 0;
@@ -30,6 +30,22 @@ describe('recordParse', () => {
     const parsed = parseRecordTable(rows)!;
     expect(parsed.entries).toHaveLength(4);
     expect(parsed.entries[2]).toMatchObject({ student: '이바다', number: '2', kind: 'autonomy', text: '' });
+  });
+
+  it('종합일람표 제목 아래 머리글을 읽고 번호로 동명이인을 구분한다', () => {
+    const parsed = parseRecordTable([
+      ['학교생활기록부 종합일람표'],
+      ['학년', '반', '번호', '성명', '주소', '국어', '행동특성 및 종합의견'],
+      [4, 1, 1, '김가온', '가상 주소', '읽은 내용을 설명햇음.', '친구의 의견을 존중함.'],
+      [4, 1, 2, '김가온', '별도 주소', '글의 중심 내용을 정리함.', ''],
+    ])!;
+    expect(parsed.entries.map(e => [e.number, e.area])).toEqual([
+      ['1', '국어'], ['1', '행동특성 및 종합의견'], ['2', '국어'], ['2', '행동특성 및 종합의견'],
+    ]);
+    expect(new Set(parsed.entries.map(recordStudentKey)).size).toBe(2);
+    expect(parsed.excludedFields).toBe(2);
+    expect(checkRecords(parsed.entries, { level: SchoolLevel.ELEMENTARY }).map(({ category }) => category))
+      .toEqual(['오타·맞춤법', '누락']);
   });
 
   it('세로형 표(영역·내용 열)와 병합된 이름 칸을 읽는다', () => {

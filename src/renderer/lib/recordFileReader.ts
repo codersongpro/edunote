@@ -7,6 +7,8 @@ import { parseCsv, parseRecordTable, parseRecordText, mergeParsed, splitSourceLi
 import type { ParsedRecords } from './recordParse';
 import { joinPdfLine, nextSourceId } from './recordSource';
 import type { PdfPageInfo, RecordSource, SourceLine } from './recordSource';
+import { hasRegisterPdfHeader, parseRecordRegisterPdf, readRegisterGrid } from './recordRegisterPdf';
+import type { GridRect } from './recordRegisterPdf';
 
 export const RECORD_FILE_ACCEPT = '.pdf,.xlsx,.csv,.txt,.hwpx';
 export const RECORD_FILE_MAX_BYTES = 20 * 1024 * 1024;
@@ -28,7 +30,7 @@ export async function loadPdfjs() {
   return pdfjs;
 }
 
-async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; pages: PdfPageInfo[]; data: Uint8Array }> {
+async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; pages: PdfPageInfo[]; grids: GridRect[][]; register: boolean; grade?: number; data: Uint8Array }> {
   const pdfjs = await loadPdfjs();
   const data = new Uint8Array(buffer.slice(0)); // pdf.js가 넘겨받은 버퍼를 비우므로 미리보기용 사본을 둔다
   const task = pdfjs.getDocument({ data: new Uint8Array(buffer), disableFontFace: true, useSystemFonts: false });
@@ -37,10 +39,20 @@ async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; page
     if (doc.numPages > MAX_PDF_PAGES) throw new RecordFileError(`PDF가 너무 깁니다(${doc.numPages}쪽). ${MAX_PDF_PAGES}쪽 이하로 나눠 올려 주세요.`);
     const allLines: SourceLine[] = [];
     const pages: PdfPageInfo[] = [];
+    const grids: GridRect[][] = [];
+    let register = false;
+    let grade: number | undefined;
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
+      const heading = content.items.filter(item => 'str' in item).slice(0, 160).map(item => item.str).join(' ');
+      if (p === 1) {
+        register = hasRegisterPdfHeader(heading);
+        const gradeText = heading.match(/([1-6])\s*학년\s*\d{1,2}\s*반/);
+        grade = gradeText ? Number(gradeText[1]) : undefined;
+      }
+      if (register) grids.push(await readRegisterGrid(page, viewport, pdfjs));
       const items: PdfPageInfo['items'] = [];
       const lines: Array<{ y: number; parts: Array<{ x: number; right: number; s: string; item: number }> }> = [];
       for (const item of content.items) {
@@ -75,7 +87,7 @@ async function readPdf(buffer: ArrayBuffer): Promise<{ lines: SourceLine[]; page
     if (allLines.map(l => l.text).join('').replace(/\s/g, '').length < 20) {
       throw new RecordFileError('PDF에서 글자를 읽지 못했습니다. 스캔한 이미지 PDF는 읽을 수 없습니다. 나이스에서 출력해 저장한 PDF를 올려 주세요.');
     }
-    return { lines: allLines, pages, data };
+    return { lines: allLines, pages, grids, register, grade, data };
   } finally {
     await task.destroy();
   }
@@ -128,8 +140,12 @@ export async function readRecordFile(file: File, rosterNames: string[] = []): Pr
   if (kind === 'txt') return withName(parseTextWithSource(await decodeText(buffer), file.name, rosterNames));
   if (kind === 'pdf') {
     const pdf = await readPdf(buffer);
-    const parsed = parseRecordText(pdf.lines.map(l => l.text).join('\n'), rosterNames, pdf.lines);
-    const source: RecordSource = { id: nextSourceId(), fileName: file.name, kind: 'pdf', lines: pdf.lines, pdf: { data: pdf.data, pages: pdf.pages } };
+    const register = pdf.register ? parseRecordRegisterPdf(pdf.pages, pdf.grids, pdf.grade) : null;
+    if (register && register.parsed.entries.length === 0) {
+      throw new RecordFileError('종합일람표의 학생 행과 기록 열을 읽지 못했습니다. 나이스에서 엑셀(xlsx)로 내려받은 파일을 올려 주세요.');
+    }
+    const parsed = register?.parsed ?? parseRecordText(pdf.lines.map(l => l.text).join('\n'), rosterNames, pdf.lines);
+    const source: RecordSource = { id: nextSourceId(), fileName: file.name, kind: 'pdf', lines: register?.lines ?? pdf.lines, pdf: { data: pdf.data, pages: pdf.pages } };
     return withName({ ...parsed, entries: parsed.entries.map(e => ({ ...e, sourceId: source.id })), sources: [source] });
   }
   if (kind === 'hwpx') {

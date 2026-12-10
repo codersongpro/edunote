@@ -23,7 +23,8 @@ export interface RecordEntry extends EntrySourceRef {
   fromTable: boolean;
   grade?: number;
   schoolYear?: number;
-  structured?: 'attendance' | 'enrollment';
+  structured?: 'attendance' | 'enrollment' | 'registerSchoolDays';
+  register?: boolean;
 }
 
 export interface ParsedRecords {
@@ -46,16 +47,17 @@ export function splitSourceLines(text: string): string[] {
 export const UNKNOWN_STUDENT = '(이름 없음)';
 export function givenNameInRecord(name: string): RegExp | null {
   if (!/^[가-힣]{3}$/.test(name)) return null;
-  return new RegExp(`(?<![가-힣])${name.slice(1)}(?=(?:이)?(?:는|가|을|를|의)(?=\\s|[,.]|$))`, 'g');
+  return new RegExp(`(?<![가-힣])${name.slice(1)}(?=(?:이)?(?:은|는|가|을|를|의)(?=\\s|[,.]|$))`, 'g');
 }
 
 const NAME_RE = /^[가-힣]{2,5}$/;
 
 const SUBJECTS = [
   '국어', '수학', '사회', '과학', '영어', '도덕', '실과', '체육', '음악', '미술', '정보', '한문', '한국사',
-  '바른 ?생활', '슬기로운 ?생활', '즐거운 ?생활', '학교자율시간', '기술[･·・ ]?가정', '보건', '환경', '진로와 직업',
+  '바른 ?생활', '슬기로운 ?생활', '즐거운 ?생활', '안전한 ?생활', '학교자율시간', '기술[･·・ ]?가정', '보건', '환경', '진로와 직업',
   '통합사회', '통합과학', '과학탐구실험', '공통국어', '공통수학', '공통영어', '문학', '독서', '화법', '작문', '대수', '미적분', '확률과 통계',
   '물리(?:학)?', '화학', '생명과학', '지구과학', '지리', '역사', '윤리', '경제', '정치', '법', '일본어', '중국어', '독일어', '프랑스어', '스페인어', '언어와 매체', '화법과 작문', '영어 독해와 작문', '인공지능 수학', '운동과 건강', '프로그래밍',
+  '사회[･·・ ]?문화', '생활과 윤리', '심리학',
 ];
 const SUBJECT_RE = new RegExp(`^(?:${SUBJECTS.join('|')})(?:[ⅠⅡ12 ]*)?$|세부능력|성취수준\\s*및\\s*특기사항|세특`);
 
@@ -78,6 +80,7 @@ export function classifyArea(label: string): RecordAreaKind {
 
 let seq = 0;
 const nextId = () => `rec-${++seq}`;
+export { nextId as nextRecordEntryId };
 
 function cellText(cell: Cell | undefined): string {
   if (cell === null || cell === undefined) return '';
@@ -187,15 +190,16 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
   const headerRow = findHeaderRow(rows);
   if (headerRow === -1) return null;
   const labels = buildLabels(rows, headerRow);
-  const norm = labels.map(l => l.replace(/\s+/g, ''));
-  const nameCol = norm.findIndex(l => NAME_HEADER.test(l));
-  const numberCol = norm.findIndex(l => NUMBER_HEADER.test(l));
-  const areaCol = norm.findIndex((l, i) => i !== nameCol && AREA_HEADER.test(l));
-  const contentCol = labels.findIndex((l, i) => i !== nameCol && i !== areaCol && CONTENT_HEADER.test(l));
+  // 표 위에 제목이나 병합된 분류가 있어도 실제 열 머리글로 성명·번호를 찾는다.
+  const headers = labels.map((label, col) => (cellText(rows[headerRow]?.[col]) || label).replace(/\s+/g, ''));
+  const nameCol = headers.findIndex(l => NAME_HEADER.test(l));
+  const numberCol = headers.findIndex(l => NUMBER_HEADER.test(l));
+  const areaCol = headers.findIndex((l, i) => i !== nameCol && AREA_HEADER.test(l));
+  const contentCol = headers.findIndex((l, i) => i !== nameCol && i !== areaCol && CONTENT_HEADER.test(l));
   const body = rows.slice(headerRow + 1);
   const entries: RecordEntry[] = [];
   const warnings: string[] = [];
-  const personalCols = labels.map((l, i) => i !== nameCol && i !== numberCol && isPersonalLabel(l));
+  const personalCols = labels.map((l, i) => i !== nameCol && i !== numberCol && (isPersonalLabel(headers[i]) || isPersonalLabel(l)));
   const personalNames = new Set<string>();
   let excludedFields = 0;
   for (const row of body) {
@@ -215,6 +219,7 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
     let number = '';
     for (const row of body) {
       const name = cellText(row[nameCol]);
+      if (NAME_HEADER.test(name.replace(/\s+/g, ''))) continue;
       if (name) { student = name; number = numberCol === -1 ? '' : cellText(row[numberCol]); }
       const area = cellText(row[areaCol]);
       const text = cellText(row[contentCol]);
@@ -225,7 +230,7 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
         continue;
       }
       const prev = entries[entries.length - 1];
-      if (!area && prev && prev.student === student) { prev.text = [prev.text, text].filter(Boolean).join('\n'); continue; }
+      if (!area && prev && prev.student === student && prev.number === number) { prev.text = [prev.text, text].filter(Boolean).join('\n'); continue; }
       entries.push({ id: nextId(), student, number, area: area || '본문', kind: classifyArea(area), text, fromTable: true });
     }
     return done();
@@ -235,7 +240,7 @@ export function parseRecordTable(rows: Cell[][]): ParsedRecords | null {
   const recordCols = labels
     .map((label, col) => ({ label, col }))
     .filter(({ label, col }) => {
-      if (col === nameCol || col === numberCol || !label || personalCols[col] || SKIP_HEADER.test(label.replace(/\s+/g, ''))) return false;
+      if (col === nameCol || col === numberCol || !label || personalCols[col] || SKIP_HEADER.test(headers[col])) return false;
       if (classifyArea(label) !== 'other') return true;
       const lengths = body.map(row => cellText(row[col]).length).filter(n => n > 0);
       return lengths.length > 0 && lengths.reduce((a, b) => a + b, 0) / lengths.length >= 20;
@@ -363,6 +368,7 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
   let inTeacherTable = false;
   let section: RecordAreaKind | 'subjects' | null = null;
   let grade = '';
+  let standaloneSubjectGrade = '';
   let attendanceHeader = false;
   let unreadAttendance = false;
   let skippedPdfTable = false;
@@ -381,6 +387,7 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
     inTeacherTable = false;
     section = null;
     grade = '';
+    standaloneSubjectGrade = '';
     skippedPdfTable = false;
   };
 
@@ -478,6 +485,7 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
         if (skippedPdfTable) current = null;
         skippedPdfTable = false;
         section = 'subjects';
+        standaloneSubjectGrade = '';
         continue;
       }
       if (skippedPdfTable && !SCHOOL_RECORD_SECTION.test(line)) continue;
@@ -572,6 +580,13 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
       }
       continue;
     }
+    if (gradeOnly && pdfLines && section === 'subjects' && !grade && current && (current as RecordEntry).fromTable
+      && above?.page === center?.page && below?.page === center?.page
+      && above?.baseline !== undefined && center?.baseline !== undefined && below?.baseline !== undefined
+      && above.baseline - center.baseline <= 9 && center.baseline - below.baseline <= 9) {
+      standaloneSubjectGrade = line;
+      continue;
+    }
     if (isNoiseLine(line)) continue;
 
     // 졸업대장번호·학년별 담임 표는 인적사항이다(담임 이름은 가리기용으로만 모음).
@@ -617,6 +632,7 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
       inPersonalSection = false;
       section = 'subjects';
       grade = '';
+      standaloneSubjectGrade = '';
       startEntry(line.replace(/^\d{1,2}\s*[.)]\s*/, ''), 'other', true);
       continue;
     }
@@ -626,6 +642,7 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
     const row = creativeRow ?? subjectRow;
     if (row) {
       if (row[1]) grade = row[1];
+      const rowGrade = grade || (subjectRow ? standaloneSubjectGrade : '');
       const area = row[2].replace(/\s+/g, ' ').trim();
       const previous = current as RecordEntry | null;
       const headingLine = previous?.headingLine;
@@ -633,21 +650,25 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
       const heading = headingLine === undefined ? undefined : pdfLines?.[headingLine];
       const firstBody = firstBodyLine === undefined ? undefined : pdfLines?.[firstBodyLine];
       const rowLine = pdfLines?.[i];
-      // 단독 표제 뒤에 행 간격이 있고 다음 표제가 본문 가까이에 있으면 그 본문은 다음 행에 속한다.
+      // 다음 표제 가까운 본문은 그 행에 속한다. 빈 행 뒤나 새 쪽 표 머리글 뒤에 먼저 나올 수 있다.
       const previousRow = heading?.text.match(creativeRow ? CREATIVE_ROW : SUBJECT_ROW);
+      const startsNewSubjectPage = subjectRow && firstBodyLine === i - 1 && heading?.page !== firstBody?.page
+        && NARRATIVE_TABLE_HEADER.test(lines[i - 2] ?? '');
+      const hasRowGap = heading?.page === firstBody?.page && heading?.baseline !== undefined && firstBody?.baseline !== undefined
+        && heading.baseline - firstBody.baseline > 18;
       let tail: { text: string; segments: SourceSegment[] };
-      if (previous?.fromTable && previousRow && !previousRow[3] && heading?.page === firstBody?.page && firstBody?.page === rowLine?.page
-        && heading?.baseline !== undefined && firstBody?.baseline !== undefined && rowLine?.baseline !== undefined
-        && heading.baseline - firstBody.baseline > 18 && firstBody.baseline - rowLine.baseline <= 16) {
+      if (previous?.fromTable && previousRow && !previousRow[3] && firstBody?.page === rowLine?.page
+        && firstBody?.baseline !== undefined && rowLine?.baseline !== undefined
+        && (hasRowGap || startsNewSubjectPage) && firstBody.baseline - rowLine.baseline <= 16) {
         tail = { text: previous.text, segments: previous.segments ?? [] };
         previous.text = '';
         previous.segments = [];
       } else {
         tail = takeTail();
       }
-      startEntry(withGrade(area, grade), creativeRow ? classifyArea(area) : 'subject');
+      startEntry(withGrade(area, rowGrade), creativeRow ? classifyArea(area) : 'subject');
       const entry = current as unknown as RecordEntry;
-      entry.grade = grade ? Number(grade) : undefined;
+      entry.grade = rowGrade ? Number(rowGrade) : undefined;
       entry.fromTable = !!pdfLines;
       appendTail(tail);
       if (row[3]) append(row[3]);
@@ -710,6 +731,15 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
     const aLast = a.segments?.[a.segments.length - 1]?.line;
     const bFirst = b.segments?.[0]?.line;
     if (aLast === undefined || bFirst === undefined || !pageBreakBetween(aLast, bFirst)) continue;
+    if (pdfLines && a.fromTable && b.fromTable && b.kind === 'subject') {
+      const headingLine = b.headingLine;
+      // 새 과목 행이나 그 앞의 공란을 건너 앞 과목에 본문을 붙이지 않는다.
+      if (j > k + 1 || headingLine === undefined || bFirst >= headingLine) continue;
+      const first = pdfLines[bFirst];
+      const heading = pdfLines[headingLine];
+      if (first?.page === heading?.page && first?.baseline !== undefined && heading?.baseline !== undefined
+        && first.baseline - heading.baseline <= 16) continue;
+    }
     const m = b.text.match(/^[\s\S]*?[.。](?=\s|$)/);
     const cut = m ? m[0].length : b.text.length;
     const rest = b.text.slice(cut);
@@ -736,6 +766,17 @@ export function parseRecordText(text: string, rosterNames: string[] = [], pdfLin
     const lead = joined.length - joined.trimStart().length;
     entry.text = joined.trim();
     if (lead > 0) entry.segments = (entry.segments ?? []).map(seg => ({ ...seg, textOffset: seg.textOffset - lead }));
+    if (pdfLines && entry.segments) {
+      const offsets: number[] = [];
+      for (let i = 1; i < entry.segments.length; i++) {
+        const previous = entry.segments[i - 1];
+        const next = entry.segments[i];
+        const offset = next.textOffset - 1;
+        if (previous.line !== next.line && previous.textOffset + previous.length === offset
+          && /\s/.test(entry.text[offset] ?? '')) offsets.push(offset);
+      }
+      if (offsets.length) entry.pdfWrapOffsets = offsets;
+    }
   }
   // 내용 없는 목차 제목(창의적 체험활동상황 등)은 아래 행이 항목이 되므로 뺀다.
   const kept = entries.filter(e => e.text || (e.kind !== 'other' && !sectionEntries.has(e)));
@@ -782,12 +823,19 @@ export function mergeParsed(parts: ParsedRecords[]): ParsedRecords {
 }
 
 /** 이름 가리기: 번호가 있으면 "3번", 없으면 이름 순서대로 "학생 1"처럼 보여 준다. */
+export function recordStudentKey(entry: Pick<RecordEntry, 'student' | 'number'>): string {
+  return JSON.stringify([entry.student, entry.number]);
+}
+
 export function makeStudentLabeler(entries: RecordEntry[], hideNames: boolean): (entry: Pick<RecordEntry, 'student' | 'number'>) => string {
   const order = new Map<string, number>();
-  for (const e of entries) if (!order.has(e.student)) order.set(e.student, order.size + 1);
+  for (const entry of entries) {
+    const key = recordStudentKey(entry);
+    if (!order.has(key)) order.set(key, order.size + 1);
+  }
   return (entry) => {
     if (!hideNames) return entry.number ? `${entry.number}번 ${entry.student}` : entry.student;
     if (entry.student === UNKNOWN_STUDENT) return entry.student;
-    return entry.number ? `${entry.number}번` : `학생 ${order.get(entry.student) ?? '?'}`;
+    return entry.number ? `${entry.number}번` : `학생 ${order.get(recordStudentKey(entry)) ?? '?'}`;
   };
 }

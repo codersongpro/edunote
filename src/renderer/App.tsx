@@ -29,6 +29,7 @@ import LessonMaterialGenerator from './components/LessonMaterialGenerator';
 import MyResourceLibrary from './components/MyResourceLibrary';
 import SettingsScreen from './components/SettingsScreen';
 import HomeScreen from './components/HomeScreen';
+import type { QuickStartKey } from './components/HomeScreen';
 import UsageGuideScreen from './components/UsageGuideScreen';
 import AboutScreen from './components/AboutScreen';
 import { initAudioUnlock } from './lib/soundEffect';
@@ -65,7 +66,7 @@ import {
 const SCHOOL_LEVEL_REQUIRED_MODES: AppMode[] = [
   AppMode.RECORD_CHATBOT, AppMode.GENERATOR,
   AppMode.SUBJECT_GENERATOR, AppMode.SPORTS_CLUB_GENERATOR, AppMode.CREATIVE_ACTIVITY_GENERATOR,
-  AppMode.RECORD_CHECK,
+  AppMode.RECORD_CHECK, AppMode.RECORD_REGISTER_CHECK,
 ];
 
 const STUDENT_RECORD_MODES: AppMode[] = [
@@ -124,6 +125,8 @@ const isChatWindow = window.location.hash === '#chat';
 const STUDENT_DATA_MODES = new Set<AppMode>([
   AppMode.SETTINGS,
   AppMode.CLASS_ASSIGNMENT,
+  AppMode.RECORD_CHECK,
+  AppMode.RECORD_REGISTER_CHECK,
   AppMode.RECORD_CHATBOT,
   AppMode.GENERATOR,
   AppMode.SUBJECT_GENERATOR,
@@ -716,10 +719,11 @@ const App: React.FC = () => {
   };
 
   // 홈 화면의 "빠른 시작" 타일에서 자주 쓰는 기능으로 바로 이동한다(학년 선택이 필요한 기능은 handleModeChange가 처리).
-  const handleHomeQuickStart = (key: 'chat' | 'record' | 'recordCheck' | 'lesson' | 'docAnalyze' | 'docRefresh' | 'docReview' | 'schoolDoc') => {
+  const handleHomeQuickStart = (key: QuickStartKey) => {
     if (key === 'chat') { setClassToolsInitialTab('chat'); setLessonSectionOpen(true); handleModeChange(AppMode.CLASS_TOOLS); }
     else if (key === 'record') handleModeChange(AppMode.GENERATOR);
     else if (key === 'recordCheck') handleModeChange(AppMode.RECORD_CHECK);
+    else if (key === 'recordRegisterCheck') handleModeChange(AppMode.RECORD_REGISTER_CHECK);
     else if (key === 'lesson') { setLessonSectionOpen(true); handleModeChange(AppMode.LESSON_MATERIAL); }
     else if (key === 'docAnalyze') { setAdminSectionOpen(true); handleModeChange(AppMode.OFFICIAL_DOC_ANALYZER); }
     else if (key === 'docRefresh') { setAdminSectionOpen(true); handleModeChange(AppMode.DOC_REFRESH); }
@@ -768,6 +772,7 @@ const App: React.FC = () => {
     { mode: AppMode.RECORD_CHATBOT, icon: Bot, label: '학생기록AI 챗봇' },
     { mode: AppMode.STUDENT_RECORD_GROUP, icon: GraduationCap, label: '생기부도우미' },
     { mode: AppMode.RECORD_CHECK, icon: FileSearch, label: '생기부 오류 점검' },
+    { mode: AppMode.RECORD_REGISTER_CHECK, icon: ClipboardList, label: '종합일람표 점검' },
     { mode: AppMode.TEACHER_RECORD, icon: Eye, label: '우리반기록' },
   ];
 
@@ -938,6 +943,7 @@ const App: React.FC = () => {
       case AppMode.SPORTS_CLUB_GENERATOR: return <SportsClubGenerator schoolLevel={schoolLevel} />;
       case AppMode.CREATIVE_ACTIVITY_GENERATOR: return <CreativeActivityGenerator schoolLevel={schoolLevel} />;
       case AppMode.RECORD_CHECK: return <RecordCheckScreen schoolLevel={schoolLevel} />;
+      case AppMode.RECORD_REGISTER_CHECK: return <RecordCheckScreen schoolLevel={schoolLevel} mode={m} />;
       case AppMode.EDUCATION_QA: return <EducationAssistantQA />;
       case AppMode.OFFICIAL_DOC_ANALYZER: return <OfficialDocAnalyzer />;
       case AppMode.DOC_REFRESH: return <DocCheckScreen mode="refresh" />;

@@ -9,6 +9,7 @@ interface SummaryIssue {
 }
 
 interface SummaryOptions {
+  title: string;
   schoolLevel: string;
   guidelineYear: number;
   studentCount: number;
@@ -25,7 +26,7 @@ function printText(text: string, limit: number): string {
   return short.replace(/[&<>]/g, char => char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;');
 }
 
-export function buildRecordSummaryPrint({ schoolLevel, guidelineYear, studentCount, entryCount, issues }: SummaryOptions): string {
+export function buildRecordSummaryPrint({ title, schoolLevel, guidelineYear, studentCount, entryCount, issues }: SummaryOptions): string {
   const grouped = GROUPS.map(group => issues.filter(issue => issue.group === group));
   const shown = grouped.flat().slice(0, ROW_LIMIT);
   const omitted = issues.length - shown.length;
@@ -33,7 +34,7 @@ export function buildRecordSummaryPrint({ schoolLevel, guidelineYear, studentCou
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>생기부 오류 점검 요약</title>
+<title>${printText(title, 40)}</title>
 <style>
   @page { size: A4 portrait; margin: 16mm; }
   body { margin: 0; font: 11pt/1.45 "Malgun Gothic", "Noto Sans CJK KR", sans-serif; color: #1c1917; }
@@ -50,7 +51,7 @@ export function buildRecordSummaryPrint({ schoolLevel, guidelineYear, studentCou
 </style>
 </head>
 <body>
-<h1>생기부 오류 점검 요약</h1>
+<h1>${printText(title, 40)}</h1>
 <p>${printText(schoolLevel, 20)} · ${guidelineYear}학년도 기재요령 기준 · 학생 ${studentCount}명 · 점검 항목 ${entryCount}개</p>
 <p>${GROUPS.map((group, index) => `${RECORD_ISSUE_LABELS[group]} ${grouped[index].length}건`).join(' · ')}</p>
 ${shown.length ? `

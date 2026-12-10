@@ -9,6 +9,7 @@ import { maskPersonalInfo } from './docRules';
 import { AREA_KIND_LABELS } from './recordGuidelines';
 import { IP_ADDRESS_RE, isPersonalLine, parsePageFooter, UNKNOWN_STUDENT } from './recordParse';
 import type { RecordEntry } from './recordParse';
+import { isPdfWrapOnlyCorrection } from './recordSource';
 
 // 한 번에 너무 많이 보내면 뒤쪽 문장을 대충 읽으므로 작게 나눠 보낸다.
 export const AI_CHUNK_CHARS = 5_000;
@@ -40,6 +41,16 @@ export interface AiPayloadOptions {
   personalNames?: string[];
   /** 설정에 저장된 교사 이름 */
   teacherName?: string;
+}
+
+/** 모든 일치 위치가 PDF 줄바꿈 공백뿐이면 제안을 숨긴다. */
+export function findRecordAiSuggestionStart(entry: RecordEntry, before: string, after?: string): number | null {
+  const first = before ? entry.text.indexOf(before) : -1;
+  if (first < 0 || after === undefined) return first;
+  for (let start = first; start >= 0; start = entry.text.indexOf(before, start + 1)) {
+    if (!isPdfWrapOnlyCorrection(entry, start, before, after)) return start;
+  }
+  return null;
 }
 
 // 주소처럼 보이는 줄(시·도 + 구·군·로·길 + 번지)을 가린다.
