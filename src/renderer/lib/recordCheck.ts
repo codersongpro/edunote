@@ -70,12 +70,16 @@ const SPACING_PAIRS: Array<[RegExp, string]> = [
   [/할때(?=[^가-힣]|$|[는도마])/g, '할 때'], [/볼때(?=[^가-힣]|$|[는도마])/g, '볼 때'], [/할줄/g, '할 줄'],
   [/하는것(?=[이을은도])/g, '하는 것'], [/한것(?=[이을은도])/g, '한 것'], [/것같/g, '것 같'],
   [/할뿐(?=[만아])/g, '할 뿐'], [/뿐만아니라/g, '뿐만 아니라'], [/뿐 만 아니라/g, '뿐만 아니라'],
+  // '명사 + 있다/없다'는 띄어 쓴다('재미있다', '관계없다'처럼 한 낱말인 것은 넣지 않음).
+  [/자신있/g, '자신 있'], [/자신없/g, '자신 없'], [/관심있/g, '관심 있'], [/관심없/g, '관심 없'], [/흥미있/g, '흥미 있'],
+  [/의미있/g, '의미 있'], [/가치있/g, '가치 있'], [/소질있/g, '소질 있'], [/책임감있/g, '책임감 있'], [/자부심있/g, '자부심 있'],
 ];
 
 const PLACEHOLDER_RE = /0000\.00\.00\.?|○○|◯◯|△△|□□|(?<![A-Za-z])(?:OO|XX)(?![A-Za-z])|\*\*|\{\{[^}]*\}\}|\[(?:이름|학생|학생명|활동명|과목)\]|학생\s?\d+(?=[이가은는을의\s,.]|$)|홍길동/g;
-const BULLET_RE = /[•●◎■▶►▷◆◇★☆※⇒♥♡◈▣]|(?:^|\n)\s*(?:[-*·]\s|\d{1,2}[.)]\s|[①-⑳]|[가-하][.)]\s)/g;
+const BULLET_RE = /[•◈▣]|(?:^|\n)\s*(?:[●○■□▶►▷◆◇★☆※]\s?|[-*·]\s|\d{1,2}[.)]\s|[①-⑳]|[가-하][.)]\s)/g;
+// 꾸밈용 특수문자·이모지·화살표(기재요령: 특수문자 입력 지양)
+const SYMBOL_RE = /[★☆♪♩♫♬♥♡❤✔✓☞☜→←↑↓↔⇒⇔⇨▶►▷◀▲▼△▽●◎◆◇■□※♣♠♧♤☀☁☂☺☻♀♂]|[\u{1F300}-\u{1FAFF}\u{2700}-\u{27BF}]/gu;
 const HONORIFIC_RE = /[가-힣]*(?:니다|어요|아요|해요|세요|셨|하십니다)(?=[.!?]?(?:\s|$))/g;
-const PLAIN_END_RE = /[가-힣](?:한다|했다|이다|였다|있다|없다|된다|됐다|었다|았다|겠다|는다|ㄴ다|운다|준다)(?=[.!?]?(?:\s|$))/g;
 const EXAGGERATION_RE = /최고의|최상의|최상위|탁월한|탁월함|뛰어난|완벽한|완벽히|천재적|독보적|압도적|월등|비범한|타의 추종|누구보다/g;
 const ROLE_RE = /(?:학급|전교|학년|학생\s?자치회|학생회|어린이회|전교\s?어린이회)\s?(?:[가-힣]{0,6}\s)?(?:부?회장|부?반장|임원|대의원|부장|차장)/g;
 const TERM_RE = /\(\d{4}\.\d{2}\.\d{2}\.\s?[-~]\s?\d{4}\.\d{2}\.\d{2}\.\)/;
@@ -127,6 +131,14 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
   const out: RecordIssue[] = [];
   const text = entry.text;
   const kind = entry.kind;
+
+  // 출결·수상·봉사·성적 표의 한 행: 빈 칸만 본다.
+  if (entry.tableRow) {
+    for (const b of entry.tableRow.blanks) out.push(issue(entry, 'error', '누락', `'${b}' 칸이 비어 있습니다. 빠진 값을 입력해 주세요.`));
+    for (const n of entry.tableRow.notes) out.push(issue(entry, 'error', '누락', n));
+    return out;
+  }
+  for (const b of entry.blankFields ?? []) out.push(issue(entry, 'warning', '누락', `'${b}' 칸이 비어 있습니다. 같은 표의 다른 행처럼 값을 입력했는지 확인해 주세요.`));
 
   if (!text.trim()) {
     if (kind === 'opinion') out.push(issue(entry, 'error', '누락', '행동특성 및 종합의견이 비어 있습니다. 모든 학생에게 입력해야 합니다.'));
@@ -185,7 +197,12 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
 
   // 문체: 명사형 종결(~함. ~임.)
   eachMatch(text, HONORIFIC_RE, m => out.push(issue(entry, 'warning', '문체', `높임말은 쓰지 않습니다. '~함', '~임'처럼 명사형으로 끝내 주세요: ${m[0]}`, { start: m.index, end: m.index + m[0].length })));
-  eachMatch(text, PLAIN_END_RE, m => out.push(issue(entry, 'info', '문체', `문장은 '~함', '~임'처럼 명사형으로 끝냅니다: ${m[0].slice(1)}`, { start: m.index + 1, end: m.index + m[0].length })));
+  // '~했다', '~채웠다', '~한다', '~있다', '~이다'처럼 평서형으로 끝난 문장
+  eachMatch(text, /([가-힣])다(?=[.!?]?(?:\s|$))/g, m => {
+    const jong = (m[1].charCodeAt(0) - 0xac00) % 28;
+    if (![4, 18, 20].includes(jong) && m[1] !== '이') return; // ㄴ(한다·된다), ㅄ(없다), ㅆ(했다·있다)
+    out.push(issue(entry, 'warning', '문체', `문장은 '~함', '~임'처럼 명사형으로 끝냅니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length }));
+  });
   // '~해결.'처럼 명사로 끝나 서술어(~함)가 빠진 문장. 받침이 ㅁ·ㄻ인 명사형(함·임·음·이끎)과 '~다'는 제외한다.
   eachMatch(text, /([가-힣]{2,})\.(?=\s|$)/g, m => {
     const last = m[1].charCodeAt(m[1].length - 1) - 0xac00;
@@ -204,9 +221,15 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
     const word = m[0].replace(/[.&-]+$/, '');
     const upper = word.toUpperCase();
     if (ALLOWED_ENGLISH.has(word) || ALLOWED_ENGLISH.has(upper) || BANNED_LANGUAGE_TESTS.includes(upper)) return;
+    if (word.length === 1) return; // y=x 같은 수식 문자, 단위 기호
     if (/^\d/.test(text[m.index - 1] ?? '') || /\d/.test(text[m.index - 1] ?? '')) return; // 3cm, 10kg 같은 단위
     out.push(issue(entry, 'warning', '영문·특수문자', `영문은 원칙적으로 쓰지 않습니다(고유명사·일반화된 약어 제외): ${word}`, { start: m.index, end: m.index + word.length }));
   });
+  eachMatch(text, SYMBOL_RE, m => {
+    if (/(?:^|\n)\s*$/.test(text.slice(0, m.index))) return; // 줄 맨 앞 기호는 아래 글머리 기호 규칙이 알린다
+    out.push(issue(entry, 'warning', '영문·특수문자', `특수문자는 쓰지 않습니다: ${m[0]}`, { start: m.index, end: m.index + m[0].length, replacement: '' }));
+  });
+  eachMatch(text, /(?<=[가-힣)])~+(?=\s|$|[.,])/g, m => out.push(issue(entry, 'warning', '영문·특수문자', "문장 끝에 물결표(~)를 쓰지 않습니다. 마침표로 끝내 주세요.", { start: m.index, end: m.index + m[0].length, replacement: '.' })));
   eachMatch(text, BULLET_RE, m => {
     const lead = m[0].length - m[0].trimStart().length;
     out.push(issue(entry, 'info', '영문·특수문자', `글머리 기호·특수문자는 쓰지 않는 것이 좋습니다: ${m[0].trim()}`, { start: m.index + lead, end: m.index + m[0].length }));
@@ -278,15 +301,27 @@ function checkEntry(entry: RecordEntry, level: SchoolLevel): RecordIssue[] {
 
 // ─── 여러 항목을 함께 보는 규칙 ───────────────────────────────────
 
+// 학생 이름에서 성을 뺀 이름(두 글자 성은 4글자 이름일 때만 뺀다)
+const givenName = (name: string) => (name.length === 4 ? name.slice(2) : name.slice(1));
+
 function checkNames(entries: RecordEntry[], rosterNames: string[]): RecordIssue[] {
   const out: RecordIssue[] = [];
+  // 성을 뺀 이름으로 부르는 말("도윤이는", "태윤은")
+  for (const entry of entries) {
+    if (entry.tableRow || !/^[가-힣]{3,4}$/.test(entry.student)) continue;
+    const given = givenName(entry.student);
+    eachMatch(entry.text, new RegExp(`(?<![가-힣])${given}이?(?:는|은|가|의|를|을|와|과|도|에게|랑|처럼)(?=[\\s,.]|$)`, 'g'), m => {
+      out.push(issue(entry, 'warning', '학생 이름', `학생을 이름으로 부르는 말(${m[0]})이 들어 있습니다. 특기사항에는 학생 이름을 쓰지 않습니다.`, { start: m.index, end: m.index + m[0].length }));
+    });
+  }
   const names = new Set([...entries.map(e => e.student), ...rosterNames].filter(n => n !== UNKNOWN_STUDENT && /^[가-힣]{3,4}$/.test(n)));
   for (const entry of entries) {
+    if (entry.tableRow) continue;
     for (const name of names) {
       eachMatch(entry.text, new RegExp(`${name}(?![가-힣]{2})`, 'g'), m => {
         const own = name === entry.student;
         out.push(own
-          ? issue(entry, 'info', '학생 이름', '학생 본인의 이름이 들어 있습니다. 특기사항에는 이름을 쓰지 않아도 됩니다.', { start: m.index, end: m.index + name.length })
+          ? issue(entry, 'warning', '학생 이름', '학생 본인의 이름이 들어 있습니다. 특기사항에는 학생 이름을 쓰지 않습니다.', { start: m.index, end: m.index + name.length })
           : issue(entry, 'error', '학생 이름', `다른 학생의 이름(${name})이 들어 있습니다. 다른 학생 기록을 옮겨 붙였는지 확인해 주세요.`, { start: m.index, end: m.index + name.length }));
       });
     }
@@ -298,7 +333,7 @@ function checkDuplicates(entries: RecordEntry[]): RecordIssue[] {
   const out: RecordIssue[] = [];
   const groups = new Map<string, RecordEntry[]>();
   for (const e of entries) {
-    if (e.student === UNKNOWN_STUDENT || e.text.replace(/\s/g, '').length < 30 || isExemptNote(e.text)) continue;
+    if (e.student === UNKNOWN_STUDENT || e.tableRow || e.text.replace(/\s/g, '').length < 30 || isExemptNote(e.text)) continue;
     const key = normalizeArea(e.area);
     const list = groups.get(key);
     if (list) list.push(e); else groups.set(key, [e]);
@@ -394,14 +429,38 @@ function checkMissingAreas(entries: RecordEntry[]): RecordIssue[] {
   return out;
 }
 
+// 동아리 특기사항을 "(동아리명)(17시간) …"처럼 시간과 함께 적는 양식이면, 시간이 빠진 동아리를 찾는다.
+const CLUB_WITH_HOURS = /^\s*\([^()]{1,30}\)\s*\(\s*\d{1,3}\s*시간\s*\)/;
+const CLUB_NAME_ONLY = /^\s*\(([^()]{1,30})\)(?!\s*\(\s*\d{1,3}\s*시간)/;
+function checkClubHours(entries: RecordEntry[]): RecordIssue[] {
+  const clubs = entries.filter(e => e.kind === 'club' && !e.tableRow);
+  if (!clubs.some(e => CLUB_WITH_HOURS.test(e.text))) return [];
+  return clubs.filter(e => CLUB_NAME_ONLY.test(e.text) && !(e.blankFields ?? []).includes('시간')).map(e => {
+    const m = e.text.match(CLUB_NAME_ONLY)!;
+    const start = e.text.indexOf('(');
+    return issue(e, 'warning', '누락', `동아리 이수 시간이 빠졌습니다. 다른 동아리처럼 '(${m[1]})(17시간)' 형식으로 적었는지 확인해 주세요.`, { start, end: start + m[1].length + 2 });
+  });
+}
+
+function groupBySource(entries: RecordEntry[]): Map<string, RecordEntry[]> {
+  const groups = new Map<string, RecordEntry[]>();
+  for (const e of entries) {
+    const key = e.sourceId ?? '';
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  return groups;
+}
+
 const SEVERITY_ORDER: Record<IssueSeverity, number> = { error: 0, warning: 1, info: 2 };
 
 export function checkRecords(entries: RecordEntry[], options: RecordCheckOptions): RecordIssue[] {
   const issues = [
     ...entries.flatMap(e => checkEntry(e, options.level)),
     ...checkNames(entries, options.rosterNames ?? []),
+    ...checkClubHours(entries),
     ...checkDuplicates(entries),
-    ...(entries.some(e => !e.fromTable) ? checkMissingAreas(entries) : []),
+    // 빠진 영역은 한 파일(학급 종합일람표 등) 안의 학생끼리만 견준다. 학생마다 따로 올린 생기부는 학년·학교급이 달라 견줄 수 없다.
+    ...[...groupBySource(entries).values()].flatMap(group => (group.some(e => !e.fromTable) ? checkMissingAreas(group) : [])),
   ];
   const order = new Map(entries.map((e, i) => [e.id, i]));
   return issues.sort((a, b) => (order.get(a.entryId)! - order.get(b.entryId)!) || SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || (a.start ?? 0) - (b.start ?? 0));

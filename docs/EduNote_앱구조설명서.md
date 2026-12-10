@@ -289,7 +289,8 @@ edunote
 | `src/renderer/components/RecordCheckScreen.tsx` | 생기부 오류 점검 화면 — 파일·붙여넣기 입력, 학교급별 점검, 고쳐야 함/확인 필요/참고 요약, 필터·검색, 고침 적용, 결과 복사·CSV(이름 가림 기본), AI 정밀 점검 동의 창 |
 | `src/renderer/components/RecordSourcePreview.tsx` | 「원문에서 오류 보기」 — PDF는 pdf.js로 쪽 모양 그대로 그리고 글자 조각 위치에 오류 상자를 표시, 그 밖의 형식은 원문 글 위에 표시. 이전·다음·방향키 이동, 확대·축소 |
 | `src/renderer/lib/recordFileReader.ts` · `recordParse.ts` | 생기부 PDF·xlsx·CSV·HWPX·TXT를 기기 안에서 읽어 "학생 × 영역" 항목으로 나눔. 인적사항·머리말·꼬리말 제외, 쪽 넘김 문장 잇기, 학년별 행 분리 |
-| `src/renderer/lib/recordCheck.ts` · `recordRules.ts` | 생기부 규칙 점검 — 누락, 기재 금지 표현, 글자 수, 맞춤법·띄어쓰기, 문체, 영문·기호, 자리표시, 다른 학생 이름, 학생 간 중복, 임원·날짜 표기 |
+| `src/renderer/lib/recordPdfLayout.ts` | 나이스 PDF 표 되살리기 — 글자 조각 좌표로 출결·수상·봉사·성적 표의 칸을 맞춰 빈칸·사유 누락을 찾고, 특기사항 표는 내용 칸 시작 위치로 행을 묶어 학년·영역 이름표를 행 첫 줄 앞에 둠(이름표와 내용은 탭으로 구분) |
+| `src/renderer/lib/recordCheck.ts` · `recordRules.ts` | 생기부 규칙 점검 — 누락(빈 칸·빈 시간·표 빈 값·동아리 시간), 기재 금지 표현(사교육·상호명·외부 기관 주최 포함), 글자 수, 맞춤법·띄어쓰기, 문체, 영문·특수문자·물결표, 자리표시, 학생 이름·호칭, 학생 간 중복(파일 안에서만 빠진 영역 비교), 임원·날짜 표기 |
 | `src/renderer/lib/recordSource.ts` | 항목 글 조각이 원문 몇째 줄·글자에서 왔는지 기억해 오류 위치를 원문에 표시. 원문은 메모리에만 둠 |
 | `src/renderer/lib/recordAiPayload.ts` | AI 정밀 점검으로 보낼 내용 생성 — 영역이 확인된 본문만, 학생 이름은 '학생1', 학교명·담임은 '○○○', 주소·전화·생년월일·IP·전자우편 가림 |
 | `src/renderer/lib/recordGuidelines.ts` | 2026학년도 학교생활기록부 기재요령(초·중·고)에서 앱이 쓰는 기준 — 기재 금지 사항, 나이스 입력 상한, 문자 입력 원칙. 챗봇·생성기 프롬프트와 생기부 점검이 함께 씀 |

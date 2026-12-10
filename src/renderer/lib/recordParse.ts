@@ -21,6 +21,10 @@ export interface RecordEntry extends EntrySourceRef {
   text: string;
   /** 표의 빈 칸처럼 "이 영역이 비어 있음"이 확실한지 */
   fromTable: boolean;
+  /** 이 행에서 비어 있는 칸(예: 창체 '시간') */
+  blankFields?: string[];
+  /** 출결·수상·봉사·성적처럼 칸이 나뉜 표의 한 행. 글 규칙은 건너뛰고 빈칸만 본다 */
+  tableRow?: { blanks: string[]; notes: string[] };
 }
 
 export interface ParsedRecords {
@@ -37,7 +41,8 @@ export interface ParsedRecords {
 
 /** 글을 파서와 같은 방식으로 줄로 나눈다(원문 미리보기의 줄 번호와 맞추기 위함). */
 export function splitSourceLines(text: string): string[] {
-  return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim());
+  // 끝의 탭은 남긴다(PDF 표에서 내용이 빈 행 표시).
+  return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.replace(/^\s+/, '').replace(/[^\S\t]+$/, '').replace(/^(.*\S)\t+$/, '$1\t'));
 }
 
 export const UNKNOWN_STUDENT = '(이름 없음)';
@@ -45,7 +50,7 @@ const NAME_RE = /^[가-힣]{2,5}$/;
 
 const SUBJECTS = [
   '국어', '수학', '사회', '과학', '영어', '도덕', '실과', '체육', '음악', '미술', '정보', '한문', '한국사',
-  '바른 ?생활', '슬기로운 ?생활', '즐거운 ?생활', '학교자율시간', '기술[･·・ ]?가정', '보건', '환경', '진로와 직업',
+  '바른 ?생활', '슬기로운 ?생활', '즐거운 ?생활', '안전한 ?생활', '학교자율시간', '기술[･·・ ]?가정', '보건', '환경', '진로와 직업',
   '통합사회', '통합과학', '과학탐구실험', '공통국어', '공통수학', '공통영어', '문학', '독서', '화법', '작문', '대수', '미적분', '확률과 통계',
   '물리', '화학', '생명과학', '지구과학', '지리', '역사', '윤리', '경제', '정치', '법', '일본어', '중국어', '독일어', '프랑스어', '스페인어',
 ];
@@ -271,8 +276,12 @@ const STUDENT_LINE = [
 
 // 쪽 번호, 학교명·학년도 머리말, 문서 제목처럼 기록이 아닌 줄
 function isNoiseLine(line: string): boolean {
+  if (line.includes('\t')) return false; // PDF 표에서 되살린 행(학년만 있는 빈 행 포함)
   const t = line.trim();
   return /^[-–]?\s*\d+\s*(?:\/\s*\d+)?\s*[-–]?$/.test(t)
+    || /^\(?\s*\d+(?:\.\d+)?\s*cm\s*[×xX*]\s*\d+(?:\.\d+)?\s*cm\s*\)?$/.test(t) // 사진 칸
+    || /^사\s*진$/.test(t)
+    || /^학교생활(?:세부사항)?기록부(?:Ⅱ|II)?$/.test(t.replace(/\s+/g, ''))
     || /^\d+\s*쪽$/.test(t)
     || /^(?:학교생활기록부|학교생활세부사항기록부)\s*(?:Ⅱ|II)?\s*(?:\(\s*학교생활기록부\s*(?:Ⅱ|II|2)?\s*\))?$/.test(t);
 }
@@ -283,12 +292,14 @@ const TEACHER_TABLE_HEADER = /담임\s*(?:교사\s*)?(?:성\s*명|이\s*름)/;
 const TEACHER_ROW = /^(?:\d{1,2}\s+){1,4}([가-힣]{2,5})(?:\s+([가-힣]{2,5}))?\s*$/;
 const NOT_A_NAME = /^(?:개근|정근|없음|해당|이하|이상|학년|구분|성명|담임|교사|과목|영역|시간)$/;
 // 표 머리글 줄("학년 행동특성 및 종합의견", "학년 영역 시간 특기사항")은 새 영역이 아니다.
-const TABLE_HEADER = /^(?=.*(?:학\s*년|구\s*분|과\s*목|영\s*역))(?:학\s*년|구\s*분|과\s*목|영\s*역|시\s*간|특기\s*사항|교과\s*학습\s*발달\s*상황|세부\s*능력\s*및\s*특기\s*사항|행동\s*특성\s*및\s*종합\s*의견|창의적\s*체험\s*활동\s*상황|활동\s*내용|\s)+$/;
+const TABLE_HEADER = /^(?=.*(?:학\s*년|구\s*분|과\s*목|영\s*역))(?:학\s*년|학\s*기|구\s*분|과\s*목|영\s*역|시\s*간|또는|독서\s*활동\s*상황|특기\s*사항|교과\s*학습\s*발달\s*상황|세부\s*능력\s*및\s*특기\s*사항|행동\s*특성\s*및\s*종합\s*의견|창의적\s*체험\s*활동\s*상황|활동\s*내용|\s)+$/;
 const SUBJECT_SECTION = /^(?:\d{1,2}\s*[.)]\s*)?교과\s*학습\s*발달\s*상황$/;
 // 표의 한 행: "1 자율활동 24 학급 회의에서 …", "1 국어 낱말의 뜻을 …", "2 친구와 …"
 const CREATIVE_ROW = /^(?:([1-6])\s+)?(자율\s*[·･・]?\s*자치\s*활동|자율\s*활동|자치\s*활동|동아리\s*활동|진로\s*활동|봉사\s*활동)(?:\s+\d{1,3})?(?:\s+(.+))?$/;
 const SUBJECT_ROW = new RegExp(`^(?:([1-6])\\s+)?(${SUBJECTS.join('|')})(?:\\s+(.+))?$`);
 const GRADE_ROW = /^([1-6])\s+(\S.*)$/;
+// 글 기록 표가 아닌 영역 제목(뒤 내용을 앞 영역에 붙이지 않는다)
+const OTHER_SECTION = /^(?:\d{1,2}\s*[.)]\s*)?(?:수상\s*경력|봉사\s*활동\s*실적|독서\s*활동\s*상황|자격증\s*및\s*인증\s*취득\s*상황|학교\s*폭력\s*조치\s*상황(?:\s*관리)?|진로\s*희망\s*사항)$/;
 const CREATIVE_KINDS = new Set<RecordAreaKind>(['creative', 'autonomy', 'club', 'career']);
 
 function matchAreaHeading(line: string): { area: string; rest: string } | null {
@@ -320,7 +331,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   const matchStudentLine = (line: string) => {
     const m = STUDENT_LINE.map(re => line.match(re)).find(Boolean)
       ?? (roster.has(line) ? ['', '', line] as unknown as RegExpMatchArray : null);
-    return m && NAME_RE.test(m[2] ?? '') && classifyArea(m[2]) === 'other' ? { name: m[2], number: m[1] ?? '' } : null;
+    return m && NAME_RE.test(m[2] ?? '') && !NOT_A_NAME.test(m[2]) && !/학년|학기/.test(m[2]) && classifyArea(m[2]) === 'other' ? { name: m[2], number: m[1] ?? '' } : null;
   };
 
   // 1) 쪽마다 찍힌 머리말·꼬리말의 학생 표시로 각 줄의 주인을 정한다.
@@ -352,12 +363,21 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
   let section: RecordAreaKind | 'subjects' | null = null;
   let grade = '';
   const sectionEntries = new Set<RecordEntry>();
+  // PDF 표에서 되살린 행(이름표\t내용)으로 만든 항목과, 이름표에 시간이 있었는지
+  const rowEntries = new Map<RecordEntry, { hours: boolean }>();
+  // 지금 학년에서 이미 나온 영역·과목. 같은 영역이 다시 나오면 다음 학년의 행이다.
+  let seenAreas = new Set<string>();
+  let ungradedRows: RecordEntry[] = [];
   let excludedFields = 0;
   let lineIdx = 0;
   const personalNames = new Set<string>();
 
   const setStudent = (name: string, no: string) => {
-    if (name === student && no === number) return; // 같은 학생이면 쪽이 바뀌어도 글을 이어 붙인다
+    // 같은 학생이면 쪽이 바뀌어도 글을 이어 붙인다(인적사항의 '성명'에는 번호가 없고 꼬리말에는 있을 수 있다).
+    if (name === student && (no === number || !no || !number)) {
+      if (no && !number) { number = no; for (const e of entries) if (e.student === name && !e.number) e.number = no; }
+      return;
+    }
     current = null;
     student = name;
     number = no;
@@ -366,13 +386,14 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
     inTeacherTable = false;
     section = null;
     grade = '';
+    seenAreas = new Set();
   };
 
   const startEntry = (area: string, kind: RecordAreaKind = classifyArea(area), asSection = false) => {
     const prev = current as RecordEntry | null;
     // 제목만 있고 내용이 없는 항목(영역 제목 + 첫 행)은 새 항목으로 바꿔 쓴다.
     // 목차 제목(창의적 체험활동상황 등) 아래 첫 행 표시 앞에 나온 글은 칸 가운데 표시 때문에 먼저 나온 그 행의 글이다.
-    if (prev && prev.student === student && ((!prev.text && prev.kind === kind) || sectionEntries.has(prev))) {
+    if (prev && prev.student === student && !rowEntries.has(prev) && ((!prev.text && prev.kind === kind) || sectionEntries.has(prev))) {
       prev.area = area;
       prev.kind = kind;
       if (!asSection) sectionEntries.delete(prev);
@@ -454,7 +475,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       for (const w of tail.match(/[가-힣]{2,5}/g) ?? []) excludeTeacher(w);
       continue;
     }
-    const teacherRow = line.match(TEACHER_ROW);
+    const teacherRow = line.replace(/(?:\s+(?:사\s*진|\(?\s*\d+(?:\.\d+)?\s*cm\s*[×xX*]\s*\d+(?:\.\d+)?\s*cm\s*\)?))+$/, '').match(TEACHER_ROW);
     if (teacherRow && (inTeacherTable || /^(?:\d{1,2}\s+){3}/.test(line)) && !NOT_A_NAME.test(teacherRow[1]) && classifyArea(teacherRow[1]) === 'other') {
       excludeTeacher(teacherRow[1]);
       excludeTeacher(teacherRow[2]);
@@ -463,7 +484,7 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
     inTeacherTable = false;
 
     // 영역 제목은 학생마다 되풀이되므로 반복 줄 걸러내기에서 뺀다.
-    if ((counts.get(line) ?? 0) >= 3 && !matchAreaHeading(line) && !TABLE_HEADER.test(line)) continue;
+    if ((counts.get(line) ?? 0) >= 3 && !line.includes('\t') && !matchAreaHeading(line) && !TABLE_HEADER.test(line)) continue;
     // 인적사항·출력 정보는 점검하지 않는다(이름만 가리기용으로 모음).
     if (PERSONAL_SECTION.test(line)) { inPersonalSection = true; current = null; section = null; excludedFields++; continue; }
     if (isPersonalLine(line)) {
@@ -471,11 +492,102 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       for (const w of namesInPersonalLine(line)) personalNames.add(w);
       continue;
     }
+    // "[2학년]"은 학년 구분, "<체육·예술>"은 표 묶음 제목이다.
+    const gradeMark = line.match(/^\[\s*([1-6])\s*학년\s*\]$/);
+    if (gradeMark) { grade = gradeMark[1]; seenAreas = new Set(); continue; }
+    if (/^<[^<>]{1,20}>$/.test(line)) continue;
+    // 글로만 이뤄진 표가 아닌 영역(봉사활동실적·수상경력·독서활동상황 등) 제목은 앞 영역을 끝낸다.
+    if (OTHER_SECTION.test(line.replace(/\t$/, ''))) {
+      inPersonalSection = false;
+      section = null;
+      grade = '';
+      current = null;
+      startEntry(line.replace(/\t$/, '').replace(/^\d{1,2}\s*[.)]\s*/, ''), 'other');
+      // 수상·봉사·독서·자격증 같은 표는 서술형 문장 규칙으로 점검하지 않는다.
+      (current as unknown as RecordEntry).tableRow = { blanks: [], notes: [] };
+      continue;
+    }
+
+    // PDF 표에서 되살린 행: "학년 영역 시간<탭>내용"
+    const tab = line.indexOf('\t');
+    if (tab >= 0) {
+      const label = line.slice(0, tab).trim();
+      const body = line.slice(tab + 1).trim();
+      const tokens = label.split(/\s+/).filter(Boolean);
+      const digits: string[] = [];
+      while (tokens.length && /^[1-6]$/.test(tokens[0])) digits.push(tokens.shift()!);
+      const hours = tokens.length > 1 && /^\d{1,3}$/.test(tokens[tokens.length - 1]) ? tokens.pop()! : '';
+      const area = tokens.join(' ');
+      const inTable = !inPersonalSection && section !== null;
+      const areaKind = classifyArea(area);
+      const isRow = inTable && (
+        (area === '' && digits.length > 0)
+        || areaKind !== 'other'
+        || ((section === 'subjects' || section === 'freeSemester') && /^[가-힣A-Za-zⅠⅡⅢ·･・()\s]{1,20}$/.test(area)));
+      if (isRow) {
+        const g = digits[0] ?? '';
+        if (area === '') {
+          // 학년만 있는 행: 행동특성처럼 학년마다 한 칸인 표의 새 학년이다. 다른 표에서는 학년 표시만 기억한다.
+          const cur = current as RecordEntry | null;
+          if (section === 'opinion' || cur?.kind === 'opinion') {
+            if (!grade || Number(g) > Number(grade)) {
+              grade = g;
+              const base = cur ? cur.area.replace(/\s*\(\d학년\)$/, '') : '행동특성 및 종합의견';
+              startEntry(withGrade(base, grade), 'opinion');
+              rowEntries.set(current as unknown as RecordEntry, { hours: false });
+            }
+            if (body) append(body, line.length - body.length);
+          } else if (body) append(body, line.length - body.length);
+          continue;
+        }
+        const key = area.replace(/[\s·･・]/g, '');
+        if (g && (!grade || Number(g) >= Number(grade))) {
+          if (!grade) {
+            // 학년 칸 글자는 학년 묶음 가운데에 찍혀 앞 행에는 학년이 없다. 앞 행에도 같은 학년을 붙인다.
+            for (const e of ungradedRows) e.area = withGrade(e.area, g);
+          } else if (g !== grade) seenAreas = new Set();
+          grade = g;
+          ungradedRows = [];
+        } else if (seenAreas.has(key)) {
+          grade = grade ? String(Number(grade) + 1) : '';
+          seenAreas = new Set();
+        }
+        seenAreas.add(key);
+        const kind: RecordAreaKind = section === 'freeSemester' ? 'freeSemester'
+          : CREATIVE_KINDS.has(areaKind) ? areaKind
+            : section === 'subjects' ? 'subject' : areaKind;
+        startEntry(withGrade(area, grade), kind);
+        rowEntries.set(current as unknown as RecordEntry, { hours: !!hours });
+        if (!grade) ungradedRows.push(current as unknown as RecordEntry);
+        if (body) append(body, line.length - body.length);
+        continue;
+      }
+      // 표 행이 아니면 이름표와 내용을 한 줄로 보고 아래에서 그대로 처리한다.
+      const bodyStudent = body ? matchStudentLine(body) : null;
+      if (bodyStudent) {
+        const wasPersonal = inPersonalSection;
+        setStudent(bodyStudent.name, bodyStudent.number);
+        if (wasPersonal) inPersonalSection = true;
+        continue;
+      }
+      lines[i] = body ? `${label} ${body}` : label;
+      i--;
+      continue;
+    }
+
     const studentLine = matchStudentLine(line);
-    if (studentLine) { setStudent(studentLine.name, studentLine.number); continue; }
+    if (studentLine) {
+      const wasPersonal = inPersonalSection;
+      setStudent(studentLine.name, studentLine.number);
+      // 인적사항 표 안의 "성명 : 홍길동"이면 뒤 줄(주소·학적사항)도 인적사항이다.
+      if (wasPersonal && /성\s*명/.test(line)) inPersonalSection = true;
+      continue;
+    }
     if (TABLE_HEADER.test(line)) { inPersonalSection = false; continue; }
 
     if (SUBJECT_SECTION.test(line)) {
+      // 쪽마다 되풀이된 표 제목은 건너뛴다(학년을 지우지 않음).
+      if (section === 'subjects' && !/^\d/.test(line)) continue;
       inPersonalSection = false;
       section = 'subjects';
       grade = '';
@@ -501,7 +613,9 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
       inPersonalSection = false;
       const kind = classifyArea(heading.area);
       const isSectionTitle = /^\d{1,2}\s*[.)]/.test(line) || /상황$/.test(heading.area.trim());
-      if (isSectionTitle || kind !== section) grade = '';
+      // 목차 아래 표 제목이나 쪽마다 되풀이된 표 제목("창의적 체험활동상황")은 같은 영역이 이어지는 것이다.
+      if (isSectionTitle && !/^\d{1,2}\s*[.)]/.test(line) && kind === section && !heading.rest) continue;
+      if (isSectionTitle || kind !== section) { grade = ''; seenAreas = new Set(); ungradedRows = []; }
       section = kind;
       startEntry(heading.area, kind, isSectionTitle && kind === 'creative');
       if (heading.rest) append(heading.rest);
@@ -545,6 +659,8 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
     while (j < entries.length && !entries[j].text && entries[j].student === a.student) j++;
     const b = entries[j];
     if (!b || b.student !== a.student || !b.text) continue;
+    // PDF 표에서 되살린 행은 이름표로 시작이 확실하므로 앞 항목의 이어지는 글이 아니다.
+    if (rowEntries.has(b) || a.kind === 'other') continue;
     const aLast = a.segments?.[a.segments.length - 1]?.line;
     const bFirst = b.segments?.[0]?.line;
     if (aLast === undefined || bFirst === undefined || !pageBreakBetween(aLast, bFirst)) continue;
@@ -574,6 +690,18 @@ export function parseRecordText(text: string, rosterNames: string[] = []): Parse
     const lead = joined.length - joined.trimStart().length;
     entry.text = joined.trim();
     if (lead > 0) entry.segments = (entry.segments ?? []).map(seg => ({ ...seg, textOffset: seg.textOffset - lead }));
+  }
+  // 표에서 되살린 행이 비어 있으면 빈 칸이 확실하다. 같은 표의 다른 행에 시간이 있는데 이 행에만 없으면 시간 칸이 빈 것이다.
+  const byStudentRows = new Map<string, RecordEntry[]>();
+  for (const [e] of rowEntries) {
+    if (!e.text) e.fromTable = true;
+    const key = `${e.student}|${e.kind === 'freeSemester' ? 'free' : CREATIVE_KINDS.has(e.kind) ? 'creative' : e.kind}`;
+    byStudentRows.set(key, [...(byStudentRows.get(key) ?? []), e]);
+  }
+  for (const list of byStudentRows.values()) {
+    const withHours = list.filter(e => rowEntries.get(e)!.hours).length;
+    if (withHours < 2 || withHours < list.length / 2) continue;
+    for (const e of list) if (!rowEntries.get(e)!.hours && e.kind !== 'subject' && e.kind !== 'opinion') e.blankFields = [...(e.blankFields ?? []), '시간'];
   }
   // 내용 없는 목차 제목(창의적 체험활동상황 등)은 아래 행이 항목이 되므로 뺀다.
   const kept = entries.filter(e => e.text || (e.kind !== 'other' && !sectionEntries.has(e)));

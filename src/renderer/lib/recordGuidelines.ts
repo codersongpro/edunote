@@ -19,6 +19,7 @@ export const ALLOWED_ENGLISH = new Set([
   'CEO', 'PD', 'UCC', 'IT', 'POP', 'CF', 'TV', 'PAPS', 'SNS', 'PPT', 'AI',
   'PC', 'CD', 'DVD', 'USB', 'QR', 'VR', 'AR', 'OX', 'DNA', 'PET', 'LED', 'CCTV', 'GPS', 'SW', 'ICT', 'STEAM',
   'cm', 'mm', 'm', 'km', 'g', 'kg', 'mg', 'L', 'mL', 'ml', 'kcal', 'cal', 'W', 'V', 'A', 'Hz',
+  'pH', 'CO2', 'H2O', 'O2', 'DB', 'dB', 'MB', 'GB', 'KB',
 ]);
 
 function commonBans(level: SchoolLevel): string {
