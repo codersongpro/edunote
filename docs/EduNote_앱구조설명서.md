@@ -289,7 +289,8 @@ edunote
 | `src/renderer/components/RecordCheckScreen.tsx` | 생기부 오류 점검 화면 — 파일·붙여넣기 입력, 학교급별 점검, 고쳐야 함/확인 필요/참고 요약, 필터·검색, 고침 적용, 결과 복사·CSV(이름 가림 기본), AI 정밀 점검 동의 창 |
 | `src/renderer/components/RecordSourcePreview.tsx` | 「원문에서 오류 보기」 — PDF는 pdf.js로 쪽 모양 그대로 그리고 글자 조각 위치에 오류 상자를 표시, 그 밖의 형식은 원문 글 위에 표시. 이전·다음·방향키 이동, 확대·축소 |
 | `src/renderer/lib/recordFileReader.ts` · `recordParse.ts` | 생기부 PDF·xlsx·CSV·HWPX·TXT를 기기 안에서 읽어 "학생 × 영역" 항목으로 나눔. 인적사항·머리말·꼬리말 제외, 쪽 넘김 문장 잇기, 학년별 행 분리 |
-| `src/renderer/lib/recordCheck.ts` · `recordRules.ts` | 생기부 규칙 점검 — 누락, 기재 금지 표현, 글자 수, 맞춤법·띄어쓰기, 문체, 영문·기호, 자리표시, 다른 학생 이름, 학생 간 중복, 임원·날짜 표기 |
+| `src/renderer/lib/recordPdfLayout.ts` | 나이스 PDF 표 되살리기 — 글자 조각 좌표로 출결·수상·봉사·성적 표의 칸을 맞춰 빈칸·사유 누락을 찾고, 특기사항 표는 내용 칸 시작 위치로 행을 묶어 학년·영역 이름표를 행 첫 줄 앞에 둠(이름표와 내용은 탭으로 구분) |
+| `src/renderer/lib/recordCheck.ts` · `recordRules.ts` | 생기부 규칙 점검 — 누락(빈 칸·빈 시간·표 빈 값·동아리 시간), 기재 금지 표현(사교육·상호명·외부 기관 주최 포함), 글자 수, 맞춤법·띄어쓰기, 문체, 영문·특수문자·물결표, 자리표시, 학생 이름·호칭, 학생 간 중복(파일 안에서만 빠진 영역 비교), 임원·날짜 표기 |
 | `src/renderer/lib/recordSource.ts` | 항목 글 조각이 원문 몇째 줄·글자에서 왔는지 기억해 오류 위치를 원문에 표시. 원문은 메모리에만 둠 |
 | `src/renderer/lib/recordAiPayload.ts` | AI 정밀 점검으로 보낼 내용 생성 — 영역이 확인된 본문만, 학생 이름은 '학생1', 학교명·담임은 '○○○', 주소·전화·생년월일·IP·전자우편 가림 |
 | `src/renderer/lib/recordGuidelines.ts` | 2026학년도 학교생활기록부 기재요령(초·중·고)에서 앱이 쓰는 기준 — 기재 금지 사항, 나이스 입력 상한, 문자 입력 원칙. 챗봇·생성기 프롬프트와 생기부 점검이 함께 씀 |
@@ -379,8 +380,8 @@ edunote
 고정된 모델 하나를 쓰지 않고, API 키로 실제 조회한 모델 목록(`ai.models.list()`, 키별 6시간 캐시)에서 요금제별 규칙으로 최대 3개(`MAX_CHAIN_LENGTH`)를 골라 폴백 체인으로 쓴다. 선택 로직은 `src/main/modelChain.ts`, 호출과 차단 관리는 `src/main/GeminiService.ts`가 맡는다.
 
 - **검증 목록** `VERIFIED_GENERAL_MODELS`: 공식 모델·가격·사용 중단 문서로 무료·유료 제공 여부와 정식 상태를 확인한 모델. 확인 기준일은 `MODEL_POLICY_UPDATED_AT`이다.
-- **무료 모드** `selectFreeModels`: 이 키에서 쓸 수 있는 가장 새 무료 모델 두 개를 앞에 두고, 마지막 자리에 검증된 최신 Lite를 안전판으로 둔다. 같은 버전이면 Lite보다 일반 모델을 먼저 쓴다.
-- **새 모델 자동 탐색(무료 모드만)** `discoverNewFreeModels`: 검증 목록에 없지만 `gemini-<버전>-<계열>` 정식판 이름이고, 검증된 최신 무료 모델보다 버전이 높은 모델을 후보 맨 앞에 넣는다. 미리보기·실험판·음성·이미지·임베딩 모델은 뺀다. 무료 키는 결제가 연결되지 않아 시도만으로 과금되지 않는다. 무료 등급에서 제공하지 않는 모델(`limit: 0`, `isZeroQuotaError`)이거나 자동 탐색 모델이 접근을 거부하면 24시간(`NOT_FREE_BLOCK_MS`) 동안 뺀다.
+- **무료 모드** `selectFreeModels(…, preference)`: 기능별로 순서를 나눈다. `modelPreferenceFor`가 호출 옵션을 보고 판단한다. 출력 상한이 8192 이하이고 JSON 형식·웹 검색이 아니면 `fast`(생기부 문구·일지·QA)로 보고 검증된 최신 Lite 두 개 → 최신 Flash 순서로 고른다. 그 밖은 `quality`(문서·수업자료·슬라이드·퀴즈·점검)로 보고 최신 Flash 두 개 → 최신 Lite 순서로 고른다. 모델 진단은 `chain`(quality)과 `fastChain`(fast)을 함께 돌려준다.
+- **새 모델 자동 탐색(무료 모드만)** `discoverNewFamilyModels`: 검증 목록에 없지만 `gemini-<버전>-flash` 또는 `gemini-<버전>-flash-lite` 정식판 이름이고, 같은 계열의 검증된 최신 모델보다 버전이 높은 모델을 계열마다 최대 2개까지 해당 순서 맨 앞에 넣는다. 이름을 모르는 새 계열(argon 등)은 헛시도로 응답이 늦어지므로 넣지 않는다. 미리보기·실험판·음성·이미지·임베딩 모델은 뺀다. 무료 키는 결제가 연결되지 않아 시도만으로 과금되지 않는다. 무료 등급에서 제공하지 않는 모델(`limit: 0`, `isZeroQuotaError`)이거나 자동 탐색 모델이 접근을 거부하면 24시간(`NOT_FREE_BLOCK_MS`) 동안 뺀다.
 - **유료 모드** `selectVerifiedModels`: 과금 위험 때문에 검증 목록만 쓰고, Pro → Flash → Lite 순서와 계열별 최신 순서를 따른다.
 - 분당 한도는 같은 모델로 한 번 더 시도하고, 일일 한도는 10분, 접근 거부는 1시간 동안 그 모델을 빼고 다음 후보로 넘어간다. 목록 조회에 실패하면 같은 키·요금제로 24시간 안에 확인한 후보만 "최신 여부 미확인" 상태로 다시 쓴다.
 - 설정의 모델 진단(`getModelDiagnostics`)은 후보, 현재 선택, 최근 실제 사용 모델, 새로 찾은 모델(`autoDiscovered`), 선택 이유를 보여 준다.

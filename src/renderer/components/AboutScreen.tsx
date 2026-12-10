@@ -121,7 +121,7 @@ const AboutScreen: React.FC = () => {
         {/* AI info */}
         <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800 rounded-2xl p-5 shadow-sm">
           <p className="text-xs text-blue-700 dark:text-blue-300 leading-relaxed">
-            <strong>AI 엔진:</strong> Google Gemini API 기반으로 동작합니다. 개인 API 키(무료 발급 가능)를 사용합니다. 무료 모드는 이 키에서 쓸 수 있는 가장 새 무료 모델을 먼저 씁니다. 생성된 결과물은 반드시 검토 후 활용해 주세요.
+            <strong>AI 엔진:</strong> Google Gemini API 기반으로 동작합니다. 개인 API 키(무료 발급 가능)를 사용합니다. 무료 모드는 짧은 글에 빠른 최신 Lite 모델을, 긴 문서와 형식이 정해진 결과물에 최신 Flash 모델을 먼저 씁니다. 생성된 결과물은 반드시 검토 후 활용해 주세요.
           </p>
         </div>
 

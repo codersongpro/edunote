@@ -174,5 +174,15 @@ export function joinPdfLine(parts: Array<{ item: number; s: string }>): { text: 
   return { text, itemOf, posOf };
 }
 
+/** 표 행의 이름표(학년·영역) 조각과 내용 조각을 탭으로 나눠 잇는다. 이름표가 없으면 joinPdfLine과 같다. */
+export function joinPdfRow(parts: Array<{ item: number; s: string }>, labelCount: number): { text: string; itemOf: number[]; posOf: number[] } {
+  if (labelCount <= 0) return joinPdfLine(parts);
+  // 내용이 없는 행(빈 칸): 이름표 뒤에 탭만 둔다.
+  if (labelCount >= parts.length) { const only = joinPdfLine(parts); return { text: `${only.text}\t`, itemOf: [...only.itemOf, -1], posOf: [...only.posOf, 0] }; }
+  const label = joinPdfLine(parts.slice(0, labelCount));
+  const body = joinPdfLine(parts.slice(labelCount));
+  return { text: `${label.text}\t${body.text}`, itemOf: [...label.itemOf, -1, ...body.itemOf], posOf: [...label.posOf, 0, ...body.posOf] };
+}
+
 let sourceSeq = 0;
 export const nextSourceId = () => `src-${++sourceSeq}`;

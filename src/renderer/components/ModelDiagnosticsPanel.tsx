@@ -12,7 +12,14 @@ export function ModelDiagnosticsPanel({ info }: Props) {
 
   return (
     <div className="mt-2 rounded-md border border-[#E7E5E4] bg-[#FAF9F7] p-2.5 text-xs text-[#44403C] dark:border-[#2E2822] dark:bg-[#171210] dark:text-[#C4B8B0]">
-      <p><strong>검증 후보</strong>: {info.chain.join(' → ') || '없음'}</p>
+      {info.apiTier === 'free' && info.fastChain ? (
+        <>
+          <p><strong>긴 문서·형식이 정해진 결과물</strong>: {info.chain.join(' → ') || '없음'}</p>
+          <p className="mt-1"><strong>짧은 글(생기부 문구·일지·질문 답변)</strong>: {info.fastChain.join(' → ') || '없음'}</p>
+        </>
+      ) : (
+        <p><strong>검증 후보</strong>: {info.chain.join(' → ') || '없음'}</p>
+      )}
       <p className="mt-1"><strong>현재 선택</strong>: {info.selectedModel || '없음'}</p>
       <p className="mt-1"><strong>최근 실제 생성</strong>: {info.actualModel || '아직 생성 기록 없음'}</p>
       <p className="mt-1"><strong>확인 상태</strong>: {info.verificationStatus === 'verified' ? '공식 정책·키 목록 확인됨' : '최신 여부 미확인'}</p>

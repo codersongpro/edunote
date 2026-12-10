@@ -9,6 +9,8 @@ export interface GroundingInfo {
 export interface ModelDiagnostics {
   apiTier: 'free' | 'paid';
   chain: string[];
+  // 무료 모드에서 짧은 글에 쓰는 후보 순서 (유료 모드는 chain과 같다)
+  fastChain?: string[];
   available: string[];
   listFailed: boolean;
   blocked: string[];
