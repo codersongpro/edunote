@@ -236,9 +236,48 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
   const [zoom, setZoom] = React.useState(1);
   const ZOOMS = [1, 1.5, 2, 3];
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  const pan = React.useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const suppressClick = React.useRef(false);
+  const [dragging, setDragging] = React.useState(false);
   const source = sources.find(s => s.id === sourceId) ?? sources[0];
   const sourceMarks = marks.filter(m => m.source.id === source?.id);
   const index = selected ? marks.indexOf(selected) : -1;
+
+  const startPan = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick.current = false;
+    if (zoom === 1 || event.pointerType === 'touch') return;
+    const viewport = event.currentTarget;
+    const bounds = viewport.getBoundingClientRect();
+    if (event.clientX >= bounds.left + viewport.clientWidth || event.clientY >= bounds.top + viewport.clientHeight) return;
+    pan.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: viewport.scrollLeft, top: viewport.scrollTop, moved: false,
+    };
+  };
+
+  const movePan = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pan.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    const viewport = event.currentTarget;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 5) return;
+      viewport.setPointerCapture(event.pointerId);
+      drag.moved = true;
+      suppressClick.current = true;
+      setDragging(true);
+    }
+    viewport.scrollLeft = drag.left - dx;
+    viewport.scrollTop = drag.top - dy;
+  };
+
+  const endPan = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (pan.current?.id !== event.pointerId) return;
+    pan.current = null;
+    setDragging(false);
+  };
 
   const select = React.useCallback((id: string, open = true) => {
     const mark = marks.find(m => m.issue.id === id);
@@ -258,7 +297,7 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
     if (!selectedId) return;
     const id = window.setTimeout(() => {
       const el = scrollRef.current?.querySelector(`[data-mark="${CSS.escape(selectedId)}"]`);
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (!pan.current?.moved) el?.scrollIntoView({ block: 'center', behavior: 'instant' });
     }, 60);
     return () => window.clearTimeout(id);
   }, [selectedId, sourceId, zoom]);
@@ -316,7 +355,19 @@ const RecordSourcePreview: React.FC<Props> = ({ sources, entries, issues, origin
           </p>
         </header>
 
-        <div ref={scrollRef} className="flex-1 overflow-auto px-2 sm:px-6 py-4 pb-48">
+        <div
+          ref={scrollRef}
+          className={`flex-1 overflow-auto px-2 sm:px-6 py-4 pb-48 ${zoom > 1 ? 'cursor-grab select-none' : ''} ${dragging ? '!cursor-grabbing [&_*]:!cursor-grabbing' : ''}`}
+          onPointerDown={startPan}
+          onPointerMove={movePan}
+          onPointerUp={endPan}
+          onPointerCancel={endPan}
+          onLostPointerCapture={endPan}
+          onPointerLeave={event => { if (!pan.current?.moved) endPan(event); }}
+          onClickCapture={event => {
+            if (event.detail > 0 && suppressClick.current) event.stopPropagation();
+          }}
+        >
           {!source ? <p className="p-6 text-sm">원문이 없습니다.</p>
             : source.kind === 'pdf' && source.pdf
               ? <PdfView source={source} marks={sourceMarks} selectedId={selectedId} onSelect={id => select(id)} zoom={zoom} />
