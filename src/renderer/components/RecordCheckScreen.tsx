@@ -27,7 +27,7 @@ import {
 import type { IssueSeverity, RecordIssue, RecordIssueGroup } from '../lib/recordCheck';
 import { buildAiPayload, findRecordAiSuggestionStart, formatChunkForPrompt } from '../lib/recordAiPayload';
 import { AREA_KIND_LABELS, GUIDELINE_YEAR } from '../lib/recordGuidelines';
-import { buildRecordSummaryPrint } from '../lib/recordSummaryPrint';
+import { buildRecordResultPrint } from '../lib/recordSummaryPrint';
 import { reviewRecordChunk } from '../services/geminiService';
 
 const inputClass = 'w-full px-3 py-2 rounded-lg border border-[#E7E5E4] dark:border-[#2E2822] bg-white dark:bg-[#171210] text-sm text-[#1C1917] dark:text-[#F0EBE6] outline-none focus:ring-2 focus:ring-violet-500';
@@ -322,10 +322,10 @@ const RecordCheckScreen: React.FC<{
     for (const [who, area, sev, cat, msg, excerpt] of exportRows()) lines.push(`- [${who} / ${area}] (${sev}·${cat}) ${msg}${excerpt ? ` 「${excerpt}」` : ''}`);
     if (await copyPlainTextToClipboard(lines.join('\n'))) notifyToast({ type: 'success', title: hideNames ? '이름을 가린 결과를 복사했습니다.' : '결과를 복사했습니다(학생 이름 포함).' });
   };
-  const printSummary = async () => {
+  const printResults = async () => {
     const rows = exportRows();
-    const html = buildRecordSummaryPrint({
-      title: `${title} 요약`,
+    const html = buildRecordResultPrint({
+      title: `${title} 결과`,
       schoolLevel: level,
       guidelineYear: GUIDELINE_YEAR,
       studentCount: studentEntries.size,
@@ -334,13 +334,15 @@ const RecordCheckScreen: React.FC<{
         group: recordIssueGroup(issue),
         student: rows[index][0],
         area: rows[index][1],
+        category: issue.category,
         message: rows[index][4],
+        pages: rows[index][9],
       })),
     });
     try {
-      await window.electronAPI.savePdf(html, `${exportName}_요약.pdf`);
+      await window.electronAPI.savePdf(html, `${exportName}_결과.pdf`);
     } catch {
-      notifyToast({ type: 'error', title: '한 장 요약을 출력하지 못했습니다.' });
+      notifyToast({ type: 'error', title: '오류 결과를 출력하지 못했습니다.' });
     }
   };
 
@@ -505,7 +507,7 @@ const RecordCheckScreen: React.FC<{
                   {ai.status === 'running' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                   {ai.status === 'running' ? `AI 점검 중 (${ai.done}/${ai.total})` : 'AI 정밀 점검 (선택)'}
                 </button>
-                <button type="button" onClick={() => void printSummary()} className={toolButtonClass}><Printer className="w-3.5 h-3.5" /> 한 장 요약 출력</button>
+                <button type="button" onClick={() => void printResults()} className={toolButtonClass}><Printer className="w-3.5 h-3.5" /> 오류 결과 출력</button>
                 <button type="button" onClick={copyReport} disabled={issues.length === 0} className={toolButtonClass}><ClipboardCopy className="w-3.5 h-3.5" /> 결과 복사</button>
                 <button type="button" onClick={saveCsv} disabled={issues.length === 0} className={toolButtonClass}><Download className="w-3.5 h-3.5" /> CSV 저장</button>
                 <label className="flex items-center gap-1.5 text-xs text-[#57534E] dark:text-[#C4B8B0] ml-auto">
