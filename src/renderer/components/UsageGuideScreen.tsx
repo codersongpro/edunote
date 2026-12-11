@@ -266,7 +266,7 @@ const UsageGuideScreen: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">생기부 오류 점검</p>
-              <p className="text-xs leading-relaxed">학교생활기록부를 한 번에 하나씩 올려 점검합니다. 빈 영역, 오타·띄어쓰기, 기재요령에 어긋나는 표현, 글자 수 초과, 학생 간 같은 내용을 찾고, 「한 장 요약 출력」으로 우선 확인할 항목을 A4 한 장에 담을 수 있습니다. 파일은 이 기기에서만 읽고 저장하지 않습니다. AI 정밀 점검은 선택 기능이며, 이름을 가린 내용을 확인한 뒤에만 보냅니다.</p>
+              <p className="text-xs leading-relaxed">학교생활기록부를 한 번에 하나씩 올려 점검합니다. 빈 영역, 오타·띄어쓰기, 기재요령에 어긋나는 표현, 글자 수 초과, 학생 간 같은 내용을 찾고, 「오류 결과 출력」으로 누락·오탈자부터 확인 필요 항목까지 인쇄할 수 있습니다. 파일은 이 기기에서만 읽고 저장하지 않습니다. AI 정밀 점검은 선택 기능이며, 이름을 가린 내용을 확인한 뒤에만 보냅니다.</p>
               <ul className="text-xs mt-1 space-y-1 ml-3">
                 <li>• <strong>원문에서 오류 보기</strong> — 올린 원문(PDF는 쪽 모양 그대로) 위에 오류를 붉게 표시합니다. 표시를 누르면 오류 내용과 고침 제안이 나옵니다.</li>
                 <li>• <strong>로컬 점검의 한계</strong> — 규칙과 사전으로 찾기 때문에 사전에 없는 오타, 문맥상 틀린 낱말, 어색한 문장 구조, 영역에 맞지 않는 내용은 놓칠 수 있고 맞는 표현을 오류로 표시할 때도 있습니다. 스캔한 PDF는 읽지 못합니다.</li>
@@ -276,7 +276,7 @@ const UsageGuideScreen: React.FC = () => {
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">종합일람표 점검</p>
-              <p className="text-xs leading-relaxed">나이스 종합일람표를 한 번에 파일 하나씩 올립니다. 엑셀(xlsx)을 권장하며 CSV와 글자를 읽을 수 있는 PDF도 사용할 수 있습니다. 결과는 학생별로 걸러 볼 수 있고 생기부 점검과 같은 방식으로 원문을 확인하거나 한 장 요약을 출력할 수 있습니다.</p>
+              <p className="text-xs leading-relaxed">나이스 종합일람표를 한 번에 파일 하나씩 올립니다. 엑셀(xlsx)을 권장하며 CSV와 글자를 읽을 수 있는 PDF도 사용할 수 있습니다. 결과는 학생별로 걸러 볼 수 있고 생기부 점검과 같은 방식으로 원문을 확인하거나 오류 결과를 출력할 수 있습니다.</p>
             </div>
             <div>
               <p className="font-bold text-[#44403C] dark:text-[#C4B8B0] mb-1">우리반기록</p>
